@@ -44,6 +44,7 @@ func freshFilesystem(observation *diskusage.Filesystem, now time.Time, maxAge ti
 
 func aggregateFilesystems(ctx context.Context, volumes map[volumeLabels]volumeSample, discoverySuccess bool) map[filesystemLabels]filesystemSample {
 	filesystems := make(map[filesystemLabels]filesystemSample)
+	reported := make(map[filesystemLabels]bool)
 	for labels, volume := range volumes {
 		observation := volume.filesystem
 		if observation == nil {
@@ -53,8 +54,9 @@ func aggregateFilesystems(ctx context.Context, volumes map[volumeLabels]volumeSa
 		sample := filesystems[key]
 		previous := sample.observation
 		if discoverySuccess && volume.filesystemSuccess && previous != nil && volumes[sample.source].filesystemSuccess &&
-			previous.CapacityBytes != observation.CapacityBytes {
-			slog.DebugContext(ctx, "volumes report different capacities for the same filesystem",
+			previous.CapacityBytes != observation.CapacityBytes && !reported[key] {
+			reported[key] = true
+			slog.WarnContext(ctx, "volumes report different capacities for the same filesystem",
 				"node", key[0], "filesystem_id", key[1],
 				"pv", labels[2], "capacity_bytes", observation.CapacityBytes,
 				"other_pv", sample.source[2], "other_capacity_bytes", previous.CapacityBytes)

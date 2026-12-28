@@ -129,7 +129,7 @@ The exporter obtains the device major and minor numbers, filesystem type, and fi
 
 The exporter observes the filesystem containing each eligible PVC's root. The directory walk skips other filesystem devices, and nested mounts do not produce additional mappings. Node Exporter remains the source for general node filesystem monitoring, including mounts that have no eligible PVCs. Raw block volumes and CSI and network filesystem discovery are outside this exporter's scope.
 
-Filesystem identities reflect the kernel's accounting domains. Subvolumes, quotas, shared pools, and network filesystems can yield distinct identities for shared storage or different accounting views under a single identity. If PVCs report different capacities under the same identity, the exporter selects the newest observation and can report the disagreement in debug logs. It reports no physical disk or storage pool inventory.
+Filesystem identities reflect the kernel's accounting domains. Subvolumes, quotas, shared pools, and network filesystems can yield distinct identities for shared storage or different accounting views under a single identity. If PVCs report different capacities under the same identity in one cycle, the exporter logs one warning per affected filesystem and selects the newest observation. It reports no physical disk or storage pool inventory.
 
 ### Exporter health
 
