@@ -121,7 +121,7 @@ make helm-lint # helm lint + helm template
 - Keep Go and Kubernetes client versions and production Dockerfile pins aligned. Preserve the upstream version comment beside each Action SHA, the readable tag beside each image digest, and the Renovate annotation beside each CI tool pin. Keep Renovate outside the ruleset bypass list.
 - Preserve read-only workflow defaults, protected-base evaluation of the current Renovate PR head, exact-SHA release gates, and separate job grants for status, release, and package writes.
 - Keep Renovate approval on protected `main`, reuse the dependency classifier, and scope the dedicated App token to reviewing the exact validated PR head. Keep the App key in the `renovate-approval` environment and both Apps outside ruleset bypass lists. Run `python3 tests/renovate-policy.py` and `python3 tests/renovate-approval.py` for policy and approval changes.
-- Keep shipped path rules aligned between the release planner and Release Drafter template. Use **Automated Release** for dry runs and live releases. Preserve versioned artifacts during [partial release recovery](MAINTENANCE.md#recover-a-partial-release).
+- Keep shipped path rules aligned between the release planner and Release Drafter template. **Automated Release** owns stable planning and publication. **Development Release** validates pushes to `main` and publishes immutable versions derived from the triggering commit. Preserve original validated bundles and versioned artifacts during recovery. [Release lifecycle](MAINTENANCE.md#release-lifecycle)
 
 ## Quality Assurance Requirements
 

@@ -7,17 +7,15 @@ source "$(dirname "$0")/release-common.sh"
 operation=$1
 tag=$2
 commit=$3
-prerelease=$4
-bundle=$5
+bundle=$4
 api="repos/$GITHUB_REPOSITORY/releases"
-chart="$bundle/local-pvc-exporter-$tag.tgz"
 
-validate_version "$tag"
-verify_bundle_identity "$tag" "$commit" "$prerelease" "$bundle"
+validate_version stable "$tag" "$commit"
+verify_bundle_identity stable "$tag" "$commit" "$bundle"
 
 check_release() {
-  jq -e --arg tag "$tag" --argjson pre "$prerelease" '
-    .tag_name == $tag and .prerelease == $pre
+  jq -e --arg tag "$tag" '
+    .tag_name == $tag and .prerelease == false
   ' >/dev/null || release_error "Release $tag changed since staging."
 
   local git_api="repos/$GITHUB_REPOSITORY/git" object_sha
@@ -27,36 +25,27 @@ check_release() {
 }
 
 stage() {
-  local releases existing id payload reservation_message tag_object previous_tag
+  local releases existing id payload reservation_message tag_object reserved
   releases=$(list_releases)
   existing=$(release_for_tag "$tag" <<< "$releases")
-  jq -e --arg tag "$tag" --arg marker "$release_marker" '
-    all(.[]; .tag_name == $tag or .draft == false or ((.body // "") | endswith($marker) | not))
+  jq -e --arg tag "$tag" --arg marker "$release_marker" --arg pattern "$stable_pattern" '
+    all(.[]; .tag_name == $tag or (.tag_name | test($pattern) | not) or
+      .draft == false or ((.body // "") | endswith($marker) | not))
   ' <<< "$releases" >/dev/null || release_error "Another automated release is staged."
 
-  if [[ -z "$existing" && "$prerelease" == false ]]; then
-    existing=$(rolling_draft <<< "$releases")
-  fi
-
   if [[ -n "$existing" ]]; then
-    if is_managed_draft <<< "$existing"; then
-      check_release <<< "$existing"
-      id=$(jq -er '.id' <<< "$existing")
-      printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
-      printf 'Reusing staged GitHub release %s at %s.\n' "$tag" "$commit"
-      return
-    fi
-    can_use_unstaged_draft "$prerelease" <<< "$existing" ||
-      release_error "Existing release $tag cannot be adopted."
-    previous_tag=$(jq -er '.tag_name' <<< "$existing")
-    if [[ "$previous_tag" != "$tag" ]] && git show-ref --verify --quiet "refs/tags/$previous_tag"; then
-      release_error "The rolling draft is associated with existing tag $previous_tag."
-    fi
+    is_managed_draft <<< "$existing" || release_error "Existing release $tag conflicts with staging."
+    check_release <<< "$existing"
+    id=$(jq -er '.id' <<< "$existing")
+    printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
+    printf 'Reusing staged GitHub release %s at %s.\n' "$tag" "$commit"
+    return
   fi
 
   if git show-ref --verify --quiet "refs/tags/$tag"; then
     [[ $(tag_commit "$tag") == "$commit" ]] || release_error "Tag $tag belongs to a different commit."
-    reservation "$tag" >/dev/null || release_error "Tag $tag already exists outside the staged release."
+    reserved=$(reservation "$tag")
+    [[ -n "$reserved" ]] || release_error "Tag $tag already exists outside the staged release."
   else
     reservation_message=$(printf '%s\n\n%s/%s' "$reservation_subject" "$GITHUB_RUN_ID" "$BUNDLE_ARTIFACT")
     tag_object=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" \
@@ -68,57 +57,14 @@ stage() {
   fi
 
   # GitHub uses the existing tag to identify the release commit.
-  payload=$(jq -n --arg tag "$tag" --argjson pre "$prerelease" \
+  payload=$(jq -n --arg tag "$tag" \
     --arg marker "$release_marker" --rawfile notes "$bundle/release-notes.md" '
     {tag_name: $tag, name: $tag, body: ($notes + "\n" + $marker),
-     draft: true, prerelease: $pre, make_latest: "false"}
+     draft: true, prerelease: false, make_latest: "false"}
   ')
-  if [[ -n "$existing" ]]; then
-    id=$(jq -er '.id' <<< "$existing")
-    gh api --method PATCH "$api/$id" --input - <<< "$payload" >/dev/null
-  else
-    id=$(gh api --method POST "$api" --input - --jq '.id' <<< "$payload")
-  fi
+  id=$(gh api --method POST "$api" --input - --jq '.id' <<< "$payload")
   printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
   printf 'Staged GitHub release %s and tag %s at %s.\n' "$id" "$tag" "$commit"
-}
-
-registry_digest() {
-  local result
-  if result=$(regctl image digest "$1" --require-digest 2>&1); then
-    [[ "$result" =~ ^sha256:[0-9a-f]{64}$ ]] || release_error "Unexpected registry digest for $1: $result"
-    printf '%s\n' "$result"
-  elif [[ "$result" == *'[http 404]'* ]]; then
-    return 0
-  else
-    release_error "Registry lookup failed for $1: $result"
-  fi
-}
-
-publish_oci() {
-  local expected actual chart_digest expected_chart
-  expected=$(jq -er '.image' "$bundle/release.json")
-  actual=$(registry_digest "$image_repo:$tag")
-  if [[ -z "$actual" ]]; then
-    regctl image copy "ocidir://$bundle/image@$expected" "$image_repo:$tag"
-    actual=$(registry_digest "$image_repo:$tag")
-  fi
-  [[ "$actual" == "$expected" ]] || release_error "Registry image $image_repo:$tag has a different digest."
-  printf 'Verified published image %s:%s at %s.\n' "$image_repo" "$tag" "$expected"
-
-  expected_chart=$(jq -er '.chart' "$bundle/release.json")
-  chart_digest=$(registry_digest "$chart_repo:$tag")
-  if [[ -z "$chart_digest" ]]; then
-    helm push "$chart" "oci://${chart_repo%/*}"
-    chart_digest=$(registry_digest "$chart_repo:$tag")
-  fi
-  [[ -n "$chart_digest" ]] || release_error "Unable to resolve the published Helm chart."
-  regctl manifest get "$chart_repo@$chart_digest" --format raw-body |
-    jq -e --arg layer "$expected_chart" '
-      .config.mediaType == "application/vnd.cncf.helm.config.v1+json" and
-      [.layers[] | select(.mediaType == "application/vnd.cncf.helm.chart.content.v1.tar+gzip") | .digest] == [$layer]
-    ' >/dev/null || release_error "Published Helm chart $chart_repo:$tag does not match the validated archive."
-  printf 'Verified published Helm chart %s:%s at %s.\n' "$chart_repo" "$tag" "$chart_digest"
 }
 
 release_assets() {
@@ -140,7 +86,7 @@ upload_assets() {
   assets=$(release_assets)
   for file in "$bundle/assets/"*; do
     name=${file##*/}
-    expected="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+    expected=$(file_digest "$file")
     actual=$(asset_digest "$name" <<< "$assets")
     if [[ -z "$actual" ]]; then
       gh release upload --repo "$GITHUB_REPOSITORY" -- "$tag" "$file"
@@ -152,8 +98,7 @@ upload_assets() {
 }
 
 promote() {
-  local stable expected floating
-  [[ "$prerelease" == false ]] || release_error "Cannot promote a prerelease to a stable image tag."
+  local stable expected actual floating
   stable=$(list_releases | latest_stable)
   if [[ -n "$stable" && "$stable" != "$tag" &&
     $(printf '%s\n' "$stable" "$tag" | LC_ALL=C sort -V | tail -n 1) == "$stable" ]]; then
@@ -161,13 +106,16 @@ promote() {
     return
   fi
   expected=$(jq -er '.image' "$bundle/release.json")
-  [[ $(registry_digest "$image_repo:$tag") == "$expected" ]] ||
+  actual=$(registry_digest "$image_repo:$tag")
+  [[ "$actual" == "$expected" ]] ||
     release_error "The versioned image changed before promotion."
   for floating in "${tag%.*}" latest; do
-    if [[ $(registry_digest "$image_repo:$floating") != "$expected" ]]; then
+    actual=$(registry_digest "$image_repo:$floating")
+    if [[ "$actual" != "$expected" ]]; then
       regctl image copy "$image_repo@$expected" "$image_repo:$floating"
     fi
-    [[ $(registry_digest "$image_repo:$floating") == "$expected" ]] ||
+    actual=$(registry_digest "$image_repo:$floating")
+    [[ "$actual" == "$expected" ]] ||
       release_error "Floating tag $floating has an unexpected digest."
     printf 'Verified stable tag %s:%s at %s.\n' "$image_repo" "$floating" "$expected"
   done
@@ -183,18 +131,15 @@ finalize() {
   fi
   is_managed_draft <<< "$release" || release_error "Release $tag is missing its staging marker."
 
-  if [[ "$prerelease" == false ]]; then
-    stable=$(list_releases | latest_stable)
-    if [[ -z "$stable" || $(printf '%s\n' "$stable" "$tag" | LC_ALL=C sort -V | tail -n 1) == "$tag" ]]; then
-      latest=true
-    fi
+  stable=$(list_releases | latest_stable)
+  if [[ -z "$stable" || $(printf '%s\n' "$stable" "$tag" | LC_ALL=C sort -V | tail -n 1) == "$tag" ]]; then
+    latest=true
   fi
   gh api --method PATCH "$api/$RELEASE_ID" -F draft=false -f "make_latest=$latest" --jq '.html_url'
 }
 
 case "$operation" in
   stage) stage ;;
-  oci) publish_oci ;;
   assets) upload_assets ;;
   promote) promote ;;
   finalize) finalize ;;

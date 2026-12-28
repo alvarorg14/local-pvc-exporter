@@ -28,11 +28,8 @@ select_commit() {
   stable=$(latest_stable <<< "$releases")
   commit=$GITHUB_SHA
   explicit=${REQUESTED_VERSION:-}
-  if [[ ${DRAFT_ONLY:-false} == true ]]; then
-    commit=$(git rev-parse HEAD)
-  fi
   if [[ -n "$explicit" ]]; then
-    validate_version "$explicit"
+    validate_version stable "$explicit" "$commit"
   fi
 
   # Only an unpublished annotated tag owned by this workflow reserves a version.
@@ -42,8 +39,10 @@ select_commit() {
   tags=$(git tag --list)
   pending=''
   while IFS= read -r tag; do
-    [[ -n "$tag" ]] || continue
-    if ! grep -Fxq -- "$tag" <<< "$published" && recovery=$(reservation "$tag"); then
+    [[ "$tag" =~ $stable_pattern && "$tag" != 0.0.0 ]] || continue
+    if ! grep -Fxq -- "$tag" <<< "$published"; then
+      recovery=$(reservation "$tag")
+      [[ -n "$recovery" ]] || continue
       [[ -z "$pending" ]] || release_error "Multiple automated versions are staged."
       pending=$tag
     fi
@@ -52,10 +51,7 @@ select_commit() {
   if [[ -n "$pending" ]]; then
     local reserved_commit
     reserved_commit=$(tag_commit "$pending")
-    if [[ ${DRAFT_ONLY:-false} == true ]]; then
-      printf 'Keeping staged draft %s at %s until publication.\n' "$pending" "$reserved_commit"
-      return
-    elif [[ "$explicit" == "$pending" ||
+    if [[ "$explicit" == "$pending" ||
       ( -z "$explicit" && ( "$commit" == "$reserved_commit" || ${RESUME_STAGED:-false} == true ) ) ]]; then
       recovery=$(reservation "$pending")
       printf 'Resuming staged release %s at %s.\n' "$pending" "$reserved_commit"
@@ -70,8 +66,7 @@ select_commit() {
     recovery=''
   fi
 
-  if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]] ||
-    { [[ ${DRAFT_ONLY:-false} != true ]] && ! git merge-base --is-ancestor "$commit" "$GITHUB_SHA"; }; then
+  if [[ ! "$commit" =~ $commit_pattern ]] || ! git merge-base --is-ancestor "$commit" "$GITHUB_SHA"; then
     release_error "The selected commit must be in the history of the triggering main commit."
   fi
 
@@ -85,9 +80,6 @@ select_commit() {
       release_error "Stable tag $stable is outside the selected main history."
     fi
     printf 'Comparing stable release %s with %s.\n' "$stable" "$commit"
-    if [[ ${DRAFT_ONLY:-false} == true && "$commit" == "$baseline" ]]; then
-      return
-    fi
   else
     printf 'No published stable release. Comparing %s against the empty tree.\n' "$commit"
     baseline=$(git hash-object -t tree /dev/null)
@@ -96,8 +88,6 @@ select_commit() {
   changes=$(eligible_paths "$baseline" "$commit")
   if [[ -n "$changes" ]]; then
     printf 'Release-eligible paths:\n%s\n' "$changes"
-  elif [[ ${DRAFT_ONLY:-false} == true ]]; then
-    printf 'Refreshing release notes for %s.\n' "$commit"
   elif [[ ${FORCE:-false} == true || -n "$explicit" ]]; then
     printf 'Maintainer requested a release for %s.\n' "$commit"
   else
@@ -116,8 +106,8 @@ select_commit() {
 }
 
 check_version() {
-  local tag=$1 commit=$2 releases stable existing tagged
-  validate_version "$tag"
+  local tag=$1 commit=$2 releases stable existing tagged reserved=
+  validate_version stable "$tag" "$commit"
   releases=$(list_releases)
   stable=$(latest_stable <<< "$releases")
   existing=$(release_for_tag "$tag" <<< "$releases")
@@ -129,7 +119,7 @@ check_version() {
     return
   fi
 
-  if [[ -n "$stable" && $(printf '%s\n' "$stable" "${tag%%-*}" | LC_ALL=C sort -V | tail -n 1) == "$stable" ]]; then
+  if [[ -n "$stable" && $(printf '%s\n' "$stable" "$tag" | LC_ALL=C sort -V | tail -n 1) == "$stable" ]]; then
     release_error "Version $tag must have a higher release version than published stable $stable."
   fi
 
@@ -137,71 +127,23 @@ check_version() {
     tagged=$(tag_commit "$tag")
     [[ "$tagged" == "$commit" ]] ||
       release_error "Tag $tag points to $tagged instead of $commit."
-    reservation "$tag" >/dev/null || release_error "Tag $tag is already reserved outside the automated workflow."
-  fi
-
-  local prerelease=false
-  if [[ "$tag" == *-* ]]; then
-    prerelease=true
+    reserved=$(reservation "$tag")
+    [[ -n "$reserved" ]] || release_error "Tag $tag is already reserved outside the automated workflow."
   fi
 
   if [[ -n "$existing" ]]; then
-    if is_managed_draft <<< "$existing"; then
-      if [[ $(tag_commit "$tag") != "$commit" ]] ||
-        ! jq -e --argjson pre "$prerelease" '.prerelease == $pre' <<< "$existing" >/dev/null; then
-        release_error "Staged version $tag is assigned to another release."
-      fi
-    else
-      can_use_unstaged_draft "$prerelease" <<< "$existing" ||
-        release_error "Version $tag conflicts with an existing draft."
-      printf 'The existing unpublished draft for %s is available.\n' "$tag"
+    if ! is_managed_draft <<< "$existing" || [[ -z "$reserved" ]] ||
+      ! jq -e '.prerelease == false' <<< "$existing" >/dev/null; then
+      release_error "Version $tag conflicts with an existing draft."
     fi
   fi
 
-  printf 'Selected %s at %s (prerelease: %s).\n' "$tag" "$commit" "$prerelease"
-  printf 'tag=%s\nprerelease=%s\n' "$tag" "$prerelease" >> "$GITHUB_OUTPUT"
-}
-
-update_draft() {
-  local tag=$1 notes=$2 releases existing preview previous_tag payload api
-  validate_version "$tag"
-  [[ "$tag" =~ $stable_pattern ]] || release_error "The rolling draft must use a stable version."
-  releases=$(list_releases)
-  existing=$(release_for_tag "$tag" <<< "$releases")
-  preview=$(rolling_draft <<< "$releases")
-  if [[ -n "$preview" && -n "$existing" && "$preview" != "$existing" ]]; then
-    release_error "The rolling draft and the existing release for $tag are different."
-  fi
-  existing=${existing:-$preview}
-
-  if git show-ref --verify --quiet "refs/tags/$tag"; then
-    release_error "Tag $tag already exists. The rolling draft must be untagged."
-  fi
-  if [[ -n "$existing" ]]; then
-    can_use_unstaged_draft false <<< "$existing" ||
-      release_error "Existing release $tag cannot be refreshed."
-    previous_tag=$(jq -er '.tag_name' <<< "$existing")
-    if git show-ref --verify --quiet "refs/tags/$previous_tag"; then
-      release_error "The rolling draft is associated with existing tag $previous_tag."
-    fi
-  fi
-
-  payload=$(jq -n --arg tag "$tag" --arg marker "$preview_marker" --rawfile notes "$notes" '
-    {tag_name: $tag, name: $tag, target_commitish: "main", draft: true, prerelease: false,
-     body: ("> Use **Automated Release** to prepare the artifacts before publishing this draft.\n\n"
-            + $notes + "\n" + $marker)}
-  ')
-  api="repos/$GITHUB_REPOSITORY/releases"
-  if [[ -n "$existing" ]]; then
-    gh api --method PATCH "$api/$(jq -er '.id' <<< "$existing")" --input - --jq '.html_url' <<< "$payload"
-  else
-    gh api --method POST "$api" --input - --jq '.html_url' <<< "$payload"
-  fi
+  printf 'Selected stable release %s at %s.\n' "$tag" "$commit"
+  printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 }
 
 case "$1" in
   select) select_commit ;;
   check) check_version "$2" "$3" ;;
-  update-draft) update_draft "$2" "$3" ;;
   *) release_error "Unknown release planning operation: $1" ;;
 esac

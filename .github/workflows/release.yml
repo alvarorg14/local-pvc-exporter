@@ -9,13 +9,7 @@ on:
       commit:
         type: string
         required: true
-      prerelease:
-        type: boolean
-        required: true
       dry_run:
-        type: boolean
-        required: true
-      prepare_only:
         type: boolean
         required: true
       notes_artifact:
@@ -33,7 +27,6 @@ env:
   GOTOOLCHAIN: local
   RELEASE_TAG: ${{ inputs.tag }}
   RELEASE_COMMIT: ${{ inputs.commit }}
-  PRERELEASE: ${{ inputs.prerelease }}
 
 jobs:
   guard:
@@ -48,14 +41,8 @@ jobs:
       - name: Verify the candidate is from the triggering main history
         run: |
           source .github/scripts/release-common.sh
-          validate_version "$RELEASE_TAG"
-          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          validate_version stable "$RELEASE_TAG" "$RELEASE_COMMIT"
           git merge-base --is-ancestor "$RELEASE_COMMIT" "$GITHUB_SHA"
-          if [[ "$RELEASE_TAG" == *-* ]]; then
-            [[ "$PRERELEASE" == true ]]
-          else
-            [[ "$PRERELEASE" == false ]]
-          fi
 
   ci:
     needs: guard
@@ -97,13 +84,13 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.resume_run == ''
         with:
-          name: release-build
+          artifact-ids: ${{ needs.ci.outputs.build_id }}
           path: ${{ runner.temp }}/release-build
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.resume_run == ''
         with:
-          name: snapshot-images
+          artifact-ids: ${{ needs.ci.outputs.images_id }}
           path: ${{ runner.temp }}/snapshot-images
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -115,9 +102,9 @@ jobs:
       - name: Assemble and verify the release bundle
         if: inputs.resume_run == ''
         run: |
-          bash .github/scripts/prepare-release.sh "$RELEASE_TAG" "$RELEASE_COMMIT" "$PRERELEASE" \
+          bash .github/scripts/prepare-release.sh stable "$RELEASE_TAG" "$RELEASE_COMMIT" \
             "$RUNNER_TEMP/release-build" "$RUNNER_TEMP/snapshot-images" \
-            "$RUNNER_TEMP/notes/release-notes.md" "$RUNNER_TEMP/release-bundle"
+            "$RUNNER_TEMP/release-bundle" "$RUNNER_TEMP/notes/release-notes.md"
 
       - name: Recover the original validated bundle
         if: inputs.resume_run != ''
@@ -132,7 +119,7 @@ jobs:
         if: inputs.resume_run != ''
         run: |
           source .github/scripts/release-common.sh
-          verify_bundle_identity "$RELEASE_TAG" "$RELEASE_COMMIT" "$PRERELEASE" "$RUNNER_TEMP/release-bundle"
+          verify_bundle_identity stable "$RELEASE_TAG" "$RELEASE_COMMIT" "$RUNNER_TEMP/release-bundle"
           cat "$RUNNER_TEMP/release-bundle/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -167,7 +154,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUNDLE_ARTIFACT: ${{ needs.prepare.outputs.bundle }}
         run: |
-          bash .github/scripts/publish-release.sh stage "$RELEASE_TAG" "$RELEASE_COMMIT" "$PRERELEASE" "$RUNNER_TEMP/release-bundle"
+          bash .github/scripts/publish-release.sh stage "$RELEASE_TAG" "$RELEASE_COMMIT" "$RUNNER_TEMP/release-bundle"
 
   assets:
     needs: [prepare, stage]
@@ -189,7 +176,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.stage.outputs.id }}
         run: |
-          bash .github/scripts/publish-release.sh assets "$RELEASE_TAG" "$RELEASE_COMMIT" "$PRERELEASE" "$RUNNER_TEMP/release-bundle"
+          bash .github/scripts/publish-release.sh assets "$RELEASE_TAG" "$RELEASE_COMMIT" "$RUNNER_TEMP/release-bundle"
 
   oci:
     needs: [prepare, assets]
@@ -221,24 +208,16 @@ jobs:
 
       - name: Publish and verify the exact image and chart
         run: |
-          bash .github/scripts/publish-release.sh oci "$RELEASE_TAG" "$RELEASE_COMMIT" "$PRERELEASE" "$RUNNER_TEMP/release-bundle"
+          bash .github/scripts/publish-oci.sh stable "$RELEASE_TAG" "$RELEASE_COMMIT" "$RUNNER_TEMP/release-bundle"
 
       - name: Promote verified stable image tags
-        if: ${{ !inputs.prerelease }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bash .github/scripts/publish-release.sh promote "$RELEASE_TAG" "$RELEASE_COMMIT" "$PRERELEASE" "$RUNNER_TEMP/release-bundle"
-
-      - name: Record that the draft is ready to publish
-        if: inputs.prepare_only
-        run: |
-          printf 'Release %s has verified artifacts. Open the draft in [Releases](%s/%s/releases) and choose **Publish release**.\n' \
-            "$RELEASE_TAG" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
+          bash .github/scripts/publish-release.sh promote "$RELEASE_TAG" "$RELEASE_COMMIT" "$RUNNER_TEMP/release-bundle"
 
   finalize:
     needs: [prepare, stage, oci]
-    if: ${{ !inputs.prepare_only }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -257,4 +236,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.stage.outputs.id }}
         run: |
-          bash .github/scripts/publish-release.sh finalize "$RELEASE_TAG" "$RELEASE_COMMIT" "$PRERELEASE" "$RUNNER_TEMP/release-bundle"
+          bash .github/scripts/publish-release.sh finalize "$RELEASE_TAG" "$RELEASE_COMMIT" "$RUNNER_TEMP/release-bundle"

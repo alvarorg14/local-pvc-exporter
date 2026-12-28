@@ -84,7 +84,9 @@ The coverage milestone measured these results with Go 1.27.5 and the race detect
 
 Follow the [required checks and repository settings](MAINTENANCE.md#workflow-architecture-and-merge-gates). Keep check names stable and coordinate a ruleset update if a check must change. Pin Actions to upstream commit SHAs with readable version comments. Keep image tags paired with digests, keep CI tools on their upstream version pins, and preserve read-only defaults, the protected-base Renovate check, and the release gates. Test workflow and policy changes with the [local validation commands](MAINTENANCE.md#reproduce-validation-locally).
 
-Keep Kubernetes client versions, Go toolchain pins, and runtime image digests aligned. The [dependency policy](MAINTENANCE.md#dependency-updates) explains which updates Renovate can queue and which require manual review. See the [release lifecycle](MAINTENANCE.md#release-lifecycle) for preview, dispatch, and recovery.
+Keep Kubernetes client versions, Go toolchain pins, and runtime image digests aligned. The dependency policy explains which updates Renovate can queue and which require manual review. [Dependency policy](MAINTENANCE.md#dependency-updates)
+
+After a merge, use the Development Release run for that commit to test the matching image and Helm chart or download its build artifacts. Maintainers can preview a stable version and its notes through an Automated Release dry run. Test changes to either publisher with `bash tests/release/plan.sh` and `python3 tests/release/publication.py`. [Release lifecycle](MAINTENANCE.md#release-lifecycle)
 
 ## Reporting issues
 

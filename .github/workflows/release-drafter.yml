@@ -15,8 +15,6 @@ on:
     outputs:
       tag:
         value: ${{ jobs.draft.outputs.tag }}
-      prerelease:
-        value: ${{ jobs.draft.outputs.prerelease }}
       notes_artifact:
         value: ${{ jobs.draft.outputs.notes_artifact }}
 
@@ -29,7 +27,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
       notes_artifact: release-notes-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,7 +43,6 @@ jobs:
           from: ${{ inputs.base }}
           version: ${{ inputs.version }}
           include-pre-releases: false
-          prerelease: false
           dry-run: true
 
       - name: Check version availability
