@@ -1,12 +1,15 @@
 VERSION ?= dev
 
-.PHONY: help test cover build run lint fmt tidy docker helm-lint
+.PHONY: help test test-integration cover build run lint fmt tidy docker helm-lint
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*##' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
 test: ## Run tests with race detector
 	go test -race ./...
+
+test-integration: ## Run the exporter lifecycle tests in an ephemeral Kind cluster
+	bash tests/integration/run.sh
 
 cover: ## Run tests with coverage profile
 	go test -race -coverprofile=coverage.out ./...

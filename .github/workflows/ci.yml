@@ -28,10 +28,72 @@ jobs:
         run: go mod verify
 
       - name: Run tests
-        run: go test -race -coverprofile=coverage.out ./...
+        run: make cover
+
+      - name: Summarize coverage
+        run: |
+          go tool cover -func=coverage.out | tee coverage.txt
+          go tool cover -html=coverage.out -o coverage.html
+          tail -n 1 coverage.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-coverage
+          path: |
+            coverage.out
+            coverage.txt
+            coverage.html
 
       - name: Build binary
         run: go build -o /dev/null ./cmd/local-pvc-exporter
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v4.3.3
+
+      - name: Install Kind and kubectl
+        shell: bash
+        run: |
+          tool_dir="$RUNNER_TEMP/pvc-integration-bin"
+          mkdir -p "$tool_dir"
+          cd "$tool_dir"
+          curl --fail --silent --show-error --location --retry 3 --max-time 90 \
+            https://kind.sigs.k8s.io/dl/v0.31.0/kind-linux-amd64 -o kind
+          curl --fail --silent --show-error --location --retry 3 --max-time 90 \
+            https://dl.k8s.io/release/v1.35.0/bin/linux/amd64/kubectl -o kubectl
+          sha256sum --check <<'CHECKSUMS'
+          eb244cbafcc157dff60cf68693c14c9a75c4e6e6fedaf9cd71c58117cb93e3fa  kind
+          a2e984a18a0c063279d692533031c1eff93a262afcc0afdc517375432d060989  kubectl
+          CHECKSUMS
+          chmod +x kind kubectl
+          echo "$tool_dir" >> "$GITHUB_PATH"
+
+      - name: Run Kubernetes integration tests
+        env:
+          INTEGRATION_ARTIFACTS_DIR: ${{ runner.temp }}/pvc-integration-logs
+        run: make test-integration
+
+      - name: Upload integration diagnostics
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kubernetes-integration-logs
+          path: ${{ runner.temp }}/pvc-integration-logs
 
   lint:
     runs-on: ubuntu-latest

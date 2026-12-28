@@ -74,21 +74,27 @@ func ParseUnit(s string) (Unit, error) {
 // Load parses configuration from flags and environment variables.
 // Environment variables take precedence over flag defaults when set.
 func Load() (*Config, error) {
+	return load(flag.CommandLine, os.Args[1:])
+}
+
+func load(flags *flag.FlagSet, args []string) (*Config, error) {
 	cfg := &Config{}
 
-	flag.StringVar(&cfg.MetricPrefix, "metric-prefix", envString("METRIC_PREFIX", "local_pvc"), "Prefix for all exported metrics")
-	flag.DurationVar(&cfg.ScrapeInterval, "scrape-interval", envDuration("SCRAPE_INTERVAL", 5*time.Minute), "Interval between PVC capacity scrapes")
+	flags.StringVar(&cfg.MetricPrefix, "metric-prefix", envString("METRIC_PREFIX", "local_pvc"), "Prefix for all exported metrics")
+	flags.DurationVar(&cfg.ScrapeInterval, "scrape-interval", envDuration("SCRAPE_INTERVAL", 5*time.Minute), "Interval between PVC capacity scrapes")
 	unitDefault := envString("UNIT", "bytes")
 	var unitStr string
-	flag.StringVar(&unitStr, "unit", unitDefault, "Output unit for capacity metrics (bytes, kib, mib, gib)")
-	flag.StringVar(&cfg.ListenAddress, "listen-address", envString("LISTEN_ADDRESS", ":8080"), "Address to listen on for HTTP requests")
-	flag.StringVar(&cfg.HostRoot, "host-root", envString("HOST_ROOT", "/host"), "Mount point of the host filesystem inside the pod")
-	flag.StringVar(&cfg.Kubeconfig, "kubeconfig", envString("KUBECONFIG", ""), "Path to kubeconfig file (empty for in-cluster config)")
-	flag.StringVar(&cfg.NodeName, "node-name", envString("NODE_NAME", ""), "Name of the node this exporter runs on")
-	flag.IntVar(&cfg.DUConcurrency, "du-concurrency", envInt("DU_CONCURRENCY", 4), "Maximum concurrent du operations")
-	flag.DurationVar(&cfg.DUTimeout, "du-timeout", envDuration("DU_TIMEOUT", 10*time.Minute), "Timeout for a single du operation")
+	flags.StringVar(&unitStr, "unit", unitDefault, "Output unit for capacity metrics (bytes, kib, mib, gib)")
+	flags.StringVar(&cfg.ListenAddress, "listen-address", envString("LISTEN_ADDRESS", ":8080"), "Address to listen on for HTTP requests")
+	flags.StringVar(&cfg.HostRoot, "host-root", envString("HOST_ROOT", "/host"), "Mount point of the host filesystem inside the pod")
+	flags.StringVar(&cfg.Kubeconfig, "kubeconfig", envString("KUBECONFIG", ""), "Path to kubeconfig file (empty for in-cluster config)")
+	flags.StringVar(&cfg.NodeName, "node-name", envString("NODE_NAME", ""), "Name of the node this exporter runs on")
+	flags.IntVar(&cfg.DUConcurrency, "du-concurrency", envInt("DU_CONCURRENCY", 4), "Maximum concurrent du operations")
+	flags.DurationVar(&cfg.DUTimeout, "du-timeout", envDuration("DU_TIMEOUT", 10*time.Minute), "Timeout for a single du operation")
 
-	flag.Parse()
+	if err := flags.Parse(args); err != nil {
+		return nil, err
+	}
 
 	unit, err := ParseUnit(unitStr)
 	if err != nil {
@@ -107,6 +113,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.ScrapeInterval < time.Second {
 		return nil, errors.New("scrape-interval must be at least 1s")
+	}
+	if cfg.DUTimeout <= 0 {
+		return nil, errors.New("du-timeout must be greater than 0")
 	}
 
 	return cfg, nil

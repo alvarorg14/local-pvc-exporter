@@ -1,0 +1,298 @@
+//go:build integration
+
+package integration
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
+	"k8s.io/apimachinery/pkg/util/wait"
+)
+
+const (
+	namespace     = "pvc-integration"
+	capacityBytes = 16 * 1024 * 1024
+)
+
+var (
+	volumeTypes   = []string{"hostpath", "local"}
+	volumeMetrics = []string{
+		"capacity_bytes", "used_bytes", "available_bytes", "used_ratio",
+		"inodes_used", "inodes", "inodes_free",
+	}
+)
+
+func TestPVCLifecycle(t *testing.T) {
+	workerNode := os.Getenv("INTEGRATION_WORKER")
+	controlNode := os.Getenv("INTEGRATION_CONTROL_PLANE")
+	kubeconfig := os.Getenv("KUBECONFIG")
+	if workerNode == "" || controlNode == "" || kubeconfig == "" {
+		t.Fatal("run make test-integration to create an isolated Kind cluster")
+	}
+	worker := exporterPod(t, workerNode)
+	control := exporterPod(t, controlNode)
+
+	t.Log("Waiting for successful scrapes before creating PVCs")
+	workerScrape := awaitMetrics(t, worker, 0, nil)
+	controlScrape := awaitMetrics(t, control, 0, nil)
+
+	fixture, err := os.ReadFile("fixtures/volumes.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := strings.ReplaceAll(string(fixture), "WORKER_NODE", workerNode)
+	kubectl(t, manifest, "apply", "-f", "-")
+	kubectl(t, "", "wait", "--for=jsonpath={.status.phase}=Bound", "pvc/hostpath", "pvc/local", "--timeout=90s")
+	kubectl(t, "", "wait", "--for=condition=Ready", "pod/writer-hostpath", "pod/writer-local", "--timeout=90s")
+
+	t.Log("Writing initial data to hostPath and local volumes")
+	initial := writeVolumes(t, 1)
+	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, initial))
+	controlScrape = awaitMetrics(t, control, controlScrape, nil)
+
+	t.Log("Growing both payloads and waiting for updated metrics")
+	grown := writeVolumes(t, 4)
+	for _, volumeType := range volumeTypes {
+		if grown[volumeType] <= initial[volumeType] {
+			t.Fatalf("%s allocated usage did not grow: %d -> %d bytes", volumeType, initial[volumeType], grown[volumeType])
+		}
+	}
+	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, grown))
+	controlScrape = awaitMetrics(t, control, controlScrape, nil)
+
+	t.Log("Deleting workload pods and PVCs, then waiting for stale metrics to disappear")
+	kubectl(t, "", "delete", "pod/writer-hostpath", "pod/writer-local", "--timeout=90s")
+	kubectl(t, "", "delete", "pvc/hostpath", "pvc/local", "--timeout=90s")
+	kubectl(t, "", "wait", "--for=jsonpath={.status.phase}=Released", "pv/integration-hostpath", "pv/integration-local", "--timeout=90s")
+	// The PVs use Retain, so their paths and stored data still exist.
+	awaitMetrics(t, worker, workerScrape, nil)
+	awaitMetrics(t, control, controlScrape, nil)
+}
+
+func exporterPod(t *testing.T, node string) string {
+	t.Helper()
+	output := kubectl(t, "", "get", "pods", "-l", "app.kubernetes.io/instance=pvc-exporter",
+		"--field-selector=spec.nodeName="+node, "-o", "jsonpath={.items[*].metadata.name}")
+	pods := strings.Fields(output)
+	if len(pods) != 1 {
+		t.Fatalf("want exactly one exporter pod on %s, got %q", node, output)
+	}
+	return pods[0]
+}
+
+func writeVolumes(t *testing.T, mib int) map[string]int64 {
+	t.Helper()
+	usage := make(map[string]int64, len(volumeTypes))
+	for _, volumeType := range volumeTypes {
+		pod := "writer-" + volumeType
+		kubectl(t, "", "exec", pod, "--", "dd", "if=/dev/urandom", "of=/data/payload",
+			"bs=1048576", fmt.Sprintf("count=%d", mib), "iflag=fullblock", "conv=fsync")
+		output := kubectl(t, "", "exec", pod, "--", "stat", "-c", "%b", "/data", "/data/payload")
+		blockCounts := strings.Fields(output)
+		if len(blockCounts) != 2 {
+			t.Fatalf("%s: expected allocated blocks for the directory and payload, got %q", pod, output)
+		}
+		var blocks int64
+		for _, raw := range blockCounts {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				t.Fatalf("%s: invalid block count %q: %v", pod, raw, err)
+			}
+			blocks += n
+		}
+		usage[volumeType] = blocks * 512
+	}
+	return usage
+}
+
+type volumeUsage struct {
+	labels    map[string]string
+	usedBytes int64
+}
+
+func volumeExpectations(node string, usage map[string]int64) []volumeUsage {
+	var expected []volumeUsage
+	for _, volumeType := range volumeTypes {
+		expected = append(expected, volumeUsage{
+			labels: map[string]string{
+				"persistentvolumeclaim": volumeType,
+				"namespace":             namespace,
+				"persistentvolume":      "integration-" + volumeType,
+				"storageclass":          "integration-static",
+				"node":                  node,
+				"volume_type":           volumeType,
+			},
+			usedBytes: usage[volumeType],
+		})
+	}
+	return expected
+}
+
+type sample struct {
+	labels map[string]string
+	value  float64
+}
+
+func awaitMetrics(t *testing.T, pod string, previous float64, volumes []volumeUsage) float64 {
+	t.Helper()
+	var timestamp float64
+	var lastObservation, lastRequestErr error
+	err := wait.PollUntilContextTimeout(t.Context(), time.Second, 75*time.Second, true, func(ctx context.Context) (bool, error) {
+		metrics, err := podMetrics(ctx, pod)
+		if err != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			lastRequestErr = err
+			return false, nil
+		}
+		timestamp, lastObservation = checkMetrics(metrics, previous, volumes)
+		return lastObservation == nil, nil
+	})
+	if err != nil {
+		t.Fatalf("%s metrics did not converge after scrape timestamp %.0f: %v (last metric observation: %v, last request error: %v)",
+			pod, previous, err, lastObservation, lastRequestErr)
+	}
+	return timestamp
+}
+
+func podMetrics(ctx context.Context, pod string) (map[string][]sample, error) {
+	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:8080/proxy/metrics", namespace, pod)
+	output, err := runKubectl(ctx, "", "--request-timeout=5s", "get", "--raw", path)
+	if err != nil {
+		return nil, err
+	}
+	parser := expfmt.NewTextParser(model.LegacyValidation)
+	families, err := parser.TextToMetricFamilies(bytes.NewReader(output))
+	if err != nil {
+		return nil, fmt.Errorf("parse Prometheus response: %w", err)
+	}
+	metrics := make(map[string][]sample, len(families))
+	for name, family := range families {
+		for _, metric := range family.Metric {
+			if metric.GetGauge() == nil {
+				return nil, fmt.Errorf("%s is not a gauge", name)
+			}
+			labels := make(map[string]string, len(metric.Label))
+			for _, label := range metric.Label {
+				labels[label.GetName()] = label.GetValue()
+			}
+			metrics[name] = append(metrics[name], sample{labels, metric.GetGauge().GetValue()})
+		}
+	}
+	return metrics, nil
+}
+
+func checkMetrics(metrics map[string][]sample, previous float64, volumes []volumeUsage) (float64, error) {
+	timestamp, err := metricValue(metrics, "last_scrape_timestamp_seconds", nil)
+	if err != nil {
+		return 0, err
+	}
+	if !(timestamp > previous) {
+		return 0, fmt.Errorf("last scrape timestamp %v has not advanced past %v", timestamp, previous)
+	}
+	duration, err := metricValue(metrics, "scrape_duration_seconds", nil)
+	if err != nil {
+		return 0, err
+	}
+	if !(duration > 0) {
+		return 0, fmt.Errorf("scrape duration = %v, want positive seconds", duration)
+	}
+	scrapeErrors, err := metricValue(metrics, "scrape_errors_total", nil)
+	if err != nil {
+		return 0, err
+	}
+	if scrapeErrors != 0 {
+		return 0, fmt.Errorf("scrape errors = %v, want zero", scrapeErrors)
+	}
+
+	for _, suffix := range volumeMetrics {
+		name := "local_pvc_" + suffix
+		if got := len(metrics[name]); got != len(volumes) {
+			return 0, fmt.Errorf("%s has %d samples, want %d: %v", name, got, len(volumes), metrics[name])
+		}
+	}
+	for _, volume := range volumes {
+		if err := checkVolumeMetrics(metrics, volume); err != nil {
+			return 0, err
+		}
+	}
+	return timestamp, nil
+}
+
+func checkVolumeMetrics(metrics map[string][]sample, volume volumeUsage) error {
+	used := float64(volume.usedBytes)
+	for suffix, want := range map[string]float64{
+		"capacity_bytes":  capacityBytes,
+		"used_bytes":      used,
+		"available_bytes": max(0, capacityBytes-used),
+		"used_ratio":      used / capacityBytes,
+		"inodes_used":     2, // The directory and payload file.
+	} {
+		got, err := metricValue(metrics, suffix, volume.labels)
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return fmt.Errorf("local_pvc_%s%v = %v, want %v", suffix, volume.labels, got, want)
+		}
+	}
+	total, err := metricValue(metrics, "inodes", volume.labels)
+	if err != nil {
+		return err
+	}
+	free, err := metricValue(metrics, "inodes_free", volume.labels)
+	if err != nil {
+		return err
+	}
+	if !(total > 0 && free >= 0 && free <= total) {
+		return fmt.Errorf("filesystem inodes%v: got total=%v free=%v, want positive total and free within [0,total]", volume.labels, total, free)
+	}
+	return nil
+}
+
+func metricValue(metrics map[string][]sample, suffix string, labels map[string]string) (float64, error) {
+	name := "local_pvc_" + suffix
+	if labels == nil && len(metrics[name]) != 1 {
+		return 0, fmt.Errorf("%s has %d samples, want one unlabeled sample", name, len(metrics[name]))
+	}
+	for _, sample := range metrics[name] {
+		if maps.Equal(sample.labels, labels) {
+			return sample.value, nil
+		}
+	}
+	return 0, fmt.Errorf("missing %s%v, got %v", name, labels, metrics[name])
+}
+
+func kubectl(t *testing.T, stdin string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+	defer cancel()
+	output, err := runKubectl(ctx, stdin, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(output)
+}
+
+func runKubectl(ctx context.Context, stdin string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "kubectl", append([]string{"-n", namespace}, args...)...)
+	cmd.Stdin = strings.NewReader(stdin)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("kubectl %s: %w\n%s%s", strings.Join(args, " "), err, output, stderr.String())
+	}
+	return output, nil
+}
