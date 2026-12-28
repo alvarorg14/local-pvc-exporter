@@ -1,32 +1,39 @@
 {{ template "chart.header" . }}
 {{ template "chart.description" . }}
 
-{{ template "chart.badgesSection" . }}
-
 ## Installing
 
+Use Helm 3.8 or later with OCI support. Replace `X.Y.Z` with an exact [published release](https://github.com/alvarorg14/local-pvc-exporter/releases) version.
+
 ```bash
 helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
+  --version X.Y.Z \
   --namespace monitoring \
   --create-namespace
 ```
 
-Enable Prometheus Operator scraping:
+Published packages set chart `version` and `appVersion` to the release version. With an empty `image.tag`, the chart uses that exact `appVersion` for the exporter image. Add `--set serviceMonitor.enabled=true` when the Prometheus Operator CRDs are installed. See the [Quick Start](../../QUICKSTART.md) for verification and uninstall commands.
+
+For development, render the source chart with a matching exporter image tag or run the [Kind integration suite](../../CONTRIBUTING.md#testing), which builds and installs the working tree. Source chart metadata uses a development placeholder version.
 
 ```bash
-helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
-  --namespace monitoring \
-  --create-namespace \
-  --set serviceMonitor.enabled=true
+helm template local-pvc-exporter ./charts/local-pvc-exporter --set-string image.tag=X.Y.Z
 ```
 
-For local development, install from the chart source:
+## Storage discovery
 
-```bash
-helm install local-pvc-exporter ./charts/local-pvc-exporter \
-  --namespace monitoring \
-  --create-namespace
+The chart measures bound filesystem-mode `hostPath` and `local` PVs. Local PVs and hostPath PVs with configured affinity must match the Node. By default, hostPath PVs without affinity are discovered on each node where the data directory exists and can be opened. Use strict discovery to require affinity and target the actual storage node to avoid duplicate metrics.
+
+For k3s, the values below mount the storage subtree read-only and enable strict discovery. Adjust the subtree to match your PV paths, and configure matching affinity on the hostPath PVs you want to monitor.
+
+```yaml
+hostRoot: /host
+hostRootMountPath: /var/lib/rancher/k3s/storage
+discovery:
+  requireHostPathNodeAffinity: true
 ```
+
+The chart grants `list` on PVs and PVCs and `get` on Nodes. If you supply your own RBAC, grant these same read-only permissions. See the [discovery and troubleshooting guide](../../README.md#node-placement) for binding, path, and affinity details.
 
 {{ template "chart.valuesHeader" . }}
 {{ template "chart.valuesTable" . }}

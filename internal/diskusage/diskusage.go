@@ -2,11 +2,15 @@ package diskusage
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/alvarorg14/local-pvc-exporter/internal/hostmount"
 )
 
 const blockSize = 512
@@ -19,95 +23,143 @@ type Result struct {
 	InodesFree  int64
 }
 
-// Walker measures directory usage du-style.
+// Walker measures directory usage du-style under a configured host mount.
 type Walker struct {
-	timeout time.Duration
+	timeout  time.Duration
+	hostRoot string
 }
 
-// New creates a Walker with the given per-walk timeout.
-func New(timeout time.Duration) *Walker {
-	return &Walker{timeout: timeout}
+// New creates a Walker with the given per-walk timeout and host mount.
+func New(timeout time.Duration, hostRoot string) *Walker {
+	return &Walker{timeout: timeout, hostRoot: hostRoot}
 }
 
-// Measure walks root and returns used bytes and inode count.
-func (w *Walker) Measure(ctx context.Context, root string) (Result, error) {
+// Measure walks a directory beneath the host mount and returns its usage.
+func (w *Walker) Measure(ctx context.Context, path string) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, w.timeout)
 	defer cancel()
 
-	info, err := os.Lstat(root)
+	if path == "" {
+		return Result{}, fmt.Errorf("stat root: %w", os.ErrNotExist)
+	}
+	path, err := hostmount.CleanAbsolute(path)
 	if err != nil {
-		return Result{}, fmt.Errorf("stat root %q: %w", root, err)
+		return Result{}, err
 	}
-	if !info.IsDir() {
-		return Result{}, fmt.Errorf("root %q is not a directory", root)
+	relative, err := filepath.Rel(w.hostRoot, path)
+	if err != nil || !filepath.IsLocal(relative) {
+		return Result{}, fmt.Errorf("volume path %q is outside host root %q", path, w.hostRoot)
 	}
 
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(root, &st); err != nil {
-		return Result{}, fmt.Errorf("statfs %q: %w", root, err)
+	root, err := os.OpenRoot(w.hostRoot)
+	if err != nil {
+		return Result{}, fmt.Errorf("open host root %q: %w", w.hostRoot, err)
 	}
-	inodesTotal := int64(st.Files)
-	inodesFree := int64(st.Ffree)
+	defer func() { _ = root.Close() }()
 
-	dev := deviceID(info.Sys())
-	seen := make(map[inodeKey]struct{})
-	var usedBytes, inodes int64
+	dir, err := hostmount.OpenDirectory(root, relative)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return Result{}, fmt.Errorf("stat root %q: path is not a directory or ends in a symlink: %w", path, err)
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("stat root %q: %w", path, err)
+	}
+	defer func() { _ = dir.Close() }()
 
-	err = filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
+	info, err := dir.Stat()
+	if err != nil {
+		return Result{}, fmt.Errorf("stat root %q: %w", path, err)
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Fstatfs(int(dir.Fd()), &fs); err != nil {
+		return Result{}, fmt.Errorf("statfs %q: %w", path, err)
+	}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
+	walk := usageWalk{
+		dev:  deviceID(info.Sys()),
+		seen: make(map[inodeKey]struct{}),
+		result: Result{
+			InodesTotal: int64(fs.Files),
+			InodesFree:  int64(fs.Ffree),
+		},
+	}
+	if err := walk.directory(ctx, dir, info); err != nil {
+		return Result{}, fmt.Errorf("walk %q: %w", path, err)
+	}
+	return walk.result, nil
+}
 
-		info, err := d.Info()
-		if err != nil {
+type usageWalk struct {
+	dev    uint64
+	seen   map[inodeKey]struct{}
+	result Result
+}
+
+func (w *usageWalk) directory(ctx context.Context, dir *os.File, info os.FileInfo) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !w.count(info) {
+		return nil
+	}
+
+	// Readdir returns no-follow metadata relative to the open directory.
+	// Opening children by descriptor keeps the walk anchored during renames.
+	for {
+		entries, err := dir.Readdir(128)
+		if err != nil && err != io.EOF {
 			return err
 		}
-
-		if d.Type()&os.ModeSymlink != 0 {
-			return nil
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if !entry.IsDir() {
+				w.count(entry)
+				continue
+			}
+			if deviceID(entry.Sys()) != w.dev {
+				continue
+			}
+			if err := w.child(ctx, dir, entry.Name()); err != nil {
+				return err
+			}
 		}
-
-		sys := info.Sys()
-		if sys == nil {
-			return nil
+		if err == io.EOF {
+			return ctx.Err()
 		}
-
-		if deviceID(sys) != dev {
-			return filepath.SkipDir
-		}
-
-		stat, ok := sys.(*syscall.Stat_t)
-		if !ok {
-			return nil
-		}
-
-		key := inodeKey{dev: deviceID(sys), ino: inodeNumber(stat)}
-		if _, exists := seen[key]; exists {
-			return nil
-		}
-		seen[key] = struct{}{}
-
-		usedBytes += stat.Blocks * blockSize
-		inodes++
-
-		return nil
-	})
-	if err != nil {
-		return Result{}, fmt.Errorf("walk %q: %w", root, err)
 	}
+}
 
-	return Result{
-		UsedBytes:   usedBytes,
-		InodesUsed:  inodes,
-		InodesTotal: inodesTotal,
-		InodesFree:  inodesFree,
-	}, nil
+func (w *usageWalk) child(ctx context.Context, parent *os.File, name string) error {
+	child, err := hostmount.OpenChildDirectory(parent, name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = child.Close() }()
+	info, err := child.Stat()
+	if err != nil {
+		return err
+	}
+	return w.directory(ctx, child, info)
+}
+
+func (w *usageWalk) count(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	key := inodeKey{dev: deviceID(stat), ino: uint64(stat.Ino)}
+	if key.dev != w.dev {
+		return false
+	}
+	if _, exists := w.seen[key]; exists {
+		return false
+	}
+	w.seen[key] = struct{}{}
+	w.result.UsedBytes += stat.Blocks * blockSize
+	w.result.InodesUsed++
+	return true
 }
 
 type inodeKey struct {
@@ -120,8 +172,4 @@ func deviceID(sys any) uint64 {
 		return uint64(stat.Dev) //nolint:unconvert // Dev type varies by platform.
 	}
 	return 0
-}
-
-func inodeNumber(stat *syscall.Stat_t) uint64 {
-	return uint64(stat.Ino)
 }

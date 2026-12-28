@@ -94,10 +94,27 @@
       "type": "object"
     },
     "hostRoot": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^/",
+      "not": {
+        "pattern": "(^|/)\\.\\.(/|$)|\u0000"
+      }
     },
     "hostRootMountPath": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^/",
+      "not": {
+        "pattern": "(^|/)\\.\\.(/|$)|\u0000"
+      }
+    },
+    "discovery": {
+      "type": "object",
+      "properties": {
+        "requireHostPathNodeAffinity": {
+          "type": "boolean"
+        }
+      },
+      "required": ["requireHostPathNodeAffinity"]
     },
     "metricPrefix": {
       "type": "string"

@@ -52,8 +52,8 @@ type Collector struct {
 
 // New creates a Collector and registers metrics with the provided registry.
 func New(cfg *config.Config, client *kube.Client, reg prometheus.Registerer) *Collector {
-	discoverer := discovery.New(client, cfg.NodeName, cfg.HostRoot)
-	walker := diskusage.New(cfg.DUTimeout)
+	discoverer := discovery.New(client, cfg.NodeName, cfg.HostRoot, cfg.HostRootMountPath, cfg.RequireHostPathNodeAffinity)
+	walker := diskusage.New(cfg.DUTimeout, cfg.HostRoot)
 	return newCollector(cfg, reg, discoverer.Discover, walker.Measure)
 }
 
@@ -194,6 +194,9 @@ func (c *Collector) ScrapeOnce(ctx context.Context) error {
 				slog.Error("du failed",
 					"pvc", vol.PVCName,
 					"namespace", vol.Namespace,
+					"pv", vol.PVName,
+					"node", vol.NodeName,
+					"volume_type", vol.VolumeType,
 					"path", vol.HostPath,
 					"error", err,
 				)

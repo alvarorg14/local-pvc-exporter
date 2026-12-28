@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 
 	corev1 "k8s.io/api/core/v1"
-	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -65,11 +64,6 @@ func (c *Client) ListPersistentVolumes(ctx context.Context) (*corev1.PersistentV
 // ListPersistentVolumeClaims returns all PVCs.
 func (c *Client) ListPersistentVolumeClaims(ctx context.Context) (*corev1.PersistentVolumeClaimList, error) {
 	return c.clientset.CoreV1().PersistentVolumeClaims("").List(ctx, metav1.ListOptions{})
-}
-
-// ListStorageClasses returns all StorageClasses.
-func (c *Client) ListStorageClasses(ctx context.Context) (*storagev1.StorageClassList, error) {
-	return c.clientset.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{})
 }
 
 // GetNode returns a node by name.

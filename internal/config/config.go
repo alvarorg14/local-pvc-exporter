@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/alvarorg14/local-pvc-exporter/internal/hostmount"
 )
 
 // Unit represents the output unit for capacity metrics.
@@ -22,15 +24,17 @@ const (
 
 // Config holds all exporter configuration.
 type Config struct {
-	MetricPrefix   string
-	ScrapeInterval time.Duration
-	Unit           Unit
-	ListenAddress  string
-	HostRoot       string
-	Kubeconfig     string
-	NodeName       string
-	DUConcurrency  int
-	DUTimeout      time.Duration
+	MetricPrefix                string
+	ScrapeInterval              time.Duration
+	Unit                        Unit
+	ListenAddress               string
+	HostRoot                    string
+	HostRootMountPath           string
+	RequireHostPathNodeAffinity bool
+	Kubeconfig                  string
+	NodeName                    string
+	DUConcurrency               int
+	DUTimeout                   time.Duration
 }
 
 // MetricSuffix returns the suffix used in metric names for the configured unit.
@@ -87,6 +91,9 @@ func load(flags *flag.FlagSet, args []string) (*Config, error) {
 	flags.StringVar(&unitStr, "unit", unitDefault, "Output unit for capacity metrics (bytes, kib, mib, gib)")
 	flags.StringVar(&cfg.ListenAddress, "listen-address", envString("LISTEN_ADDRESS", ":8080"), "Address to listen on for HTTP requests")
 	flags.StringVar(&cfg.HostRoot, "host-root", envString("HOST_ROOT", "/host"), "Mount point of the host filesystem inside the pod")
+	flags.StringVar(&cfg.HostRootMountPath, "host-root-mount-path", envString("HOST_ROOT_MOUNT_PATH", "/"), "Original path on the node mounted at host-root")
+	strictDefault, strictErr := strconv.ParseBool(envString("REQUIRE_HOSTPATH_NODE_AFFINITY", "false"))
+	flags.BoolVar(&cfg.RequireHostPathNodeAffinity, "require-hostpath-node-affinity", strictDefault, "Require matching node affinity on hostPath PersistentVolumes")
 	flags.StringVar(&cfg.Kubeconfig, "kubeconfig", envString("KUBECONFIG", ""), "Path to kubeconfig file (empty for in-cluster config)")
 	flags.StringVar(&cfg.NodeName, "node-name", envString("NODE_NAME", ""), "Name of the node this exporter runs on")
 	flags.IntVar(&cfg.DUConcurrency, "du-concurrency", envInt("DU_CONCURRENCY", 4), "Maximum concurrent du operations")
@@ -96,11 +103,31 @@ func load(flags *flag.FlagSet, args []string) (*Config, error) {
 		return nil, err
 	}
 
+	if strictErr != nil {
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "require-hostpath-node-affinity" {
+				strictErr = nil // The explicit flag overrides the environment.
+			}
+		})
+		if strictErr != nil {
+			return nil, fmt.Errorf("REQUIRE_HOSTPATH_NODE_AFFINITY: %w", strictErr)
+		}
+	}
+
 	unit, err := ParseUnit(unitStr)
 	if err != nil {
 		return nil, err
 	}
 	cfg.Unit = unit
+
+	cfg.HostRoot, err = hostmount.CleanAbsolute(cfg.HostRoot)
+	if err != nil {
+		return nil, fmt.Errorf("host-root: %w", err)
+	}
+	cfg.HostRootMountPath, err = hostmount.CleanAbsolute(cfg.HostRootMountPath)
+	if err != nil {
+		return nil, fmt.Errorf("host-root-mount-path: %w", err)
+	}
 
 	if cfg.NodeName == "" {
 		return nil, errors.New("node-name is required (set --node-name or NODE_NAME)")

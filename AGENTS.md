@@ -28,7 +28,8 @@ This document provides context and guidelines for AI coding assistants working o
 |---------|------|----------------|
 | `config` | `internal/config/` | Flags/env parsing, unit conversion (`bytes`, `kib`, `mib`, `gib`) |
 | `collector` | `internal/collector/` | Scrape loop, Prometheus metric registration, concurrent du orchestration |
-| `discovery` | `internal/discovery/` | Discover hostPath/local PVs bound to PVCs on this node |
+| `discovery` | `internal/discovery/` | Verify PV/PVC bindings, evaluate Node affinity, and map volume paths |
+| `hostmount` | `internal/hostmount/` | Validate mount paths and open directories beneath the mounted root |
 | `diskusage` | `internal/diskusage/` | Du-style directory walk (inode dedup, single-filesystem boundary), statfs inodes |
 | `kube` | `internal/kube/` | Thin Kubernetes API client wrapper |
 
@@ -42,9 +43,9 @@ This document provides context and guidelines for AI coding assistants working o
 
 ```
 1. DaemonSet pod starts on node with NODE_NAME set
-2. Discoverer lists PVs/PVCs/StorageClasses from K8s API
-3. Filters to hostPath/local volumes on this node
-4. Walker measures each volume path under HOST_ROOT (du-style)
+2. Discoverer lists PVs/PVCs and validates their bidirectional binding and claim UID
+3. Filters directory-backed hostPath/local PVs by required affinity, looking up the current Node once per cycle as needed
+4. Maps PV paths relative to HOST_ROOT_MOUNT_PATH and measures beneath HOST_ROOT with a descriptor-relative walk
 5. Collector caches metrics; Prometheus scrapes /metrics
 ```
 
@@ -57,6 +58,8 @@ This document provides context and guidelines for AI coding assistants working o
 | `--unit` / `UNIT` | `bytes` | Output unit: `bytes`, `kib`, `mib`, `gib` |
 | `--listen-address` / `LISTEN_ADDRESS` | `:8080` | HTTP listen address |
 | `--host-root` / `HOST_ROOT` | `/host` | Host filesystem mount inside pod |
+| `--host-root-mount-path` / `HOST_ROOT_MOUNT_PATH` | `/` | Host-side origin of the mounted subtree |
+| `--require-hostpath-node-affinity` / `REQUIRE_HOSTPATH_NODE_AFFINITY` | `false` | Require matching affinity for hostPath PVs |
 | `--node-name` / `NODE_NAME` | **required** | Node name |
 | `--du-concurrency` / `DU_CONCURRENCY` | `4` | Max concurrent du operations |
 | `--du-timeout` / `DU_TIMEOUT` | `10m` | Positive per-volume du timeout |
@@ -107,10 +110,10 @@ make helm-lint # helm lint + helm template
 - Table-driven tests where appropriate
 - Unit tests live beside source as `*_test.go` files. Run them with `make test` and generate a statement coverage profile with `make cover`.
 - `internal/collector` uses an isolated Prometheus registry per test and injected discovery and measurement functions. Use `ScrapeOnce` to test one collection cycle and assert on the registry.
-- `internal/discovery` uses a Kubernetes fake clientset and temporary host paths. Cover new filters with realistic PV and PVC associations and check affinity for both matching and nonmatching nodes.
+- `internal/discovery` uses a Kubernetes fake clientset and temporary host paths. Include bound PV/PVC pairs with matching claim UIDs, real Node labels, and cases where two nodes have the same volume path.
 - `internal/diskusage` tests real filesystem operations in temporary directories. Derive expected usage from allocated blocks and include each distinct inode once.
 - `internal/config` parses test arguments with an isolated flag set and controls environment variables using `t.Setenv`.
-- `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions.
+- `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions. The suite checks node placement and upgrades the chart to a restricted mount with strict hostPath discovery.
 - Run `make test-integration` with Go, Bash, Docker, Kind, kubectl, and Helm. Use the CI tool pins and the image in `tests/integration/kind-config.yaml`. On failure, review the exported logs, events, and resource descriptions before rerunning. See [CONTRIBUTING.md](CONTRIBUTING.md) for diagnostic paths.
 
 ## CI & Release

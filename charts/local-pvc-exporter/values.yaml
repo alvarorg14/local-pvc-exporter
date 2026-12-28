@@ -68,8 +68,12 @@ affinity: {}
 
 # -- Mount point of the host filesystem inside the pod (maps to `--host-root`)
 hostRoot: /host
-# -- Host path mounted read-only at hostRoot for PVC directory traversal
+# -- Host path mounted read-only at hostRoot (maps to `--host-root-mount-path`)
 hostRootMountPath: /
+
+discovery:
+  # -- Require matching node affinity on hostPath PersistentVolumes
+  requireHostPathNodeAffinity: false
 
 # -- Prefix for all exported metrics (maps to `--metric-prefix`)
 metricPrefix: local_pvc

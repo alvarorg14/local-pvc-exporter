@@ -22,6 +22,13 @@ spec:
   hostPath:
     path: /var/local/local-pvc-exporter-integration/hostpath
     type: DirectoryOrCreate
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchFields:
+            - key: metadata.name
+              operator: In
+              values: [WORKER_NODE]
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -43,10 +50,12 @@ spec:
     required:
       nodeSelectorTerms:
         - matchExpressions:
-            - key: kubernetes.io/hostname
+            - key: storage.integration/enabled
               operator: In
-              values:
-                - WORKER_NODE
+              values: ["yes"]
+            - key: storage.integration/zone
+              operator: In
+              values: [worker]
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -68,6 +77,77 @@ metadata:
 spec:
   storageClassName: integration-static
   volumeName: integration-local
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 16Mi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: integration-local-control
+spec:
+  storageClassName: integration-static
+  capacity:
+    storage: 16Mi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: local-control
+    namespace: pvc-integration
+  local:
+    path: /var/local/local-pvc-exporter-integration/local-control
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: storage.integration/enabled
+              operator: In
+              values: ["yes"]
+            - key: storage.integration/zone
+              operator: In
+              values: [control]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: local-control
+spec:
+  storageClassName: integration-static
+  volumeName: integration-local-control
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 16Mi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: integration-legacy
+spec:
+  storageClassName: integration-static
+  capacity:
+    storage: 16Mi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: legacy
+    namespace: pvc-integration
+  hostPath:
+    path: /var/local/local-pvc-exporter-integration/legacy
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: legacy
+spec:
+  storageClassName: integration-static
+  volumeName: integration-legacy
   accessModes:
     - ReadWriteOnce
   resources:

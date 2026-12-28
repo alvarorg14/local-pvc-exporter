@@ -60,7 +60,7 @@ Check exporter logs for a successful scrape:
 kubectl logs -n monitoring -l app.kubernetes.io/name=local-pvc-exporter --tail=20
 ```
 
-Look for `scrape complete` with `"errors":0`. Per-PVC samples appear after a successful measurement for a bound volume on the node serving the request.
+Look for `scrape complete` with `"errors":0`. Per-PVC samples appear after a successful measurement for a bound volume on the node serving the request. To verify placement, port-forward the exporter Pod on the storage node and check the metric's `node` label. The Service may route to a different node.
 
 ## Try Some PromQL
 
@@ -90,6 +90,19 @@ helm upgrade local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-export
   --set scrapeInterval=2m
 ```
 
+### Restrict the k3s host mount
+
+If your PV directories are under `/var/lib/rancher/k3s/storage`, save the following as `storage-values.yaml` and pass `-f storage-values.yaml` to your install or upgrade command. Use the actual storage subtree for your cluster.
+
+```yaml
+hostRoot: /host
+hostRootMountPath: /var/lib/rancher/k3s/storage
+discovery:
+  requireHostPathNodeAffinity: true
+```
+
+Strict discovery requires every monitored hostPath PV to have affinity that matches its storage node. If you have hostPath PVs without affinity, omit the `discovery` section to keep directory-based discovery. Check the [node placement and mount reference](README.md#node-placement) before enabling strict mode.
+
 ## Uninstall
 
 ```bash
@@ -100,4 +113,4 @@ helm uninstall local-pvc-exporter -n monitoring
 
 - Full configuration reference: [README.md](README.md#%EF%B8%8F-configuration)
 - Metrics details: [README.md](README.md#-metrics)
-- Troubleshooting permission errors: [README.md](README.md#-troubleshooting)
+- Troubleshooting missing PVCs or permission errors: [README.md](README.md#-troubleshooting)
