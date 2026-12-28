@@ -5,7 +5,7 @@ image:
   # -- Container image repository
   repository: ghcr.io/alvarorg14/local-pvc-exporter
   # -- Image tag. Defaults to the chart appVersion when empty
-  tag: ""
+  tag: "@sha256:df0b293adb943f027fd1eec3150382091dd2f8dea6e4d7120919ace1db014ec1"
   # -- Image pull policy
   pullPolicy: IfNotPresent
 
