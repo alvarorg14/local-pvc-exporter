@@ -97,7 +97,7 @@ The default-branch ruleset requires these ten statuses from GitHub Actions:
 | `test` | Module verification, race-enabled tests, coverage, and build. |
 | `integration` | Two-node Kind tests for PVC discovery, writes, metric updates, and claim deletion. |
 | `lint` | golangci-lint. |
-| `helm` | Chart lint, template, and package. |
+| `helm` | Chart lint, template, and package, plus Grafana query and rendered Prometheus rule validation using pinned promtool. |
 | `goreleaser` | Multi-platform builder and snapshot, Linux AMD64 and ARM64 archives and images, and Syft SPDX SBOMs. |
 | `container-scan` | Trivy reports for both production images, with gates for scanner errors and fixable HIGH and CRITICAL findings. |
 | `workflow-lint` | actionlint, ShellCheck, release planning and publication fixtures, Renovate policy and approval tests, and strict Renovate config validation. |
@@ -120,6 +120,7 @@ make build
 make cover
 make test-integration
 make helm-lint
+make test-monitoring
 helm package charts/local-pvc-exporter --destination /tmp
 govulncheck ./...
 actionlint
@@ -185,7 +186,7 @@ GHCR retains published versions. For manual retention review after 90 days, comp
 
 ### Stable releases
 
-Every Monday at 08:15 UTC, **Automated Release** compares the selected `main` SHA with the highest published stable tag. Net changes to production Go files, Go modules, the Dockerfiles, GoReleaser config, or functional Helm chart files qualify. Documentation, tests, and CI-only changes can appear in the notes for a release with eligible changes. Changes reverted across the comparison range leave no net change to ship.
+Every Monday at 08:15 UTC, **Automated Release** compares the selected `main` SHA with the highest published stable tag. Net changes to production Go files, Go modules, the Dockerfiles, GoReleaser config, or functional Helm chart files qualify. The chart includes the shipped files under `charts/local-pvc-exporter/dashboards/`. Documentation, tests, and CI-only changes can appear in the notes for a release with eligible changes. Changes reverted across the comparison range leave no net change to ship.
 
 Release Drafter groups PR notes by policy label and resolves the largest applicable version increment. Breaking changes to shipped paths select major. Features, enhancements, and deprecations touching those paths select minor. Other eligible changes select patch, including fixes and runtime dependency patches. Historical prereleases are excluded from the stable baseline. Keep the path predicates aligned. [Release Drafter template](.github/release-drafter-template.yml) · [Release planner](.github/scripts/release-plan.sh)
 

@@ -95,6 +95,13 @@ for tool in "$@"; do
       version=v1.35.0
       install_release "https://dl.k8s.io/release/$version/bin/linux/amd64" kubectl kubectl.sha256 "$tool"
       ;;
+    promtool)
+      # renovate: datasource=github-releases depName=prometheus/prometheus
+      version=v3.17.0
+      archive="prometheus-${version#v}.linux-amd64"
+      install_release "https://github.com/prometheus/prometheus/releases/download/$version" \
+        "$archive.tar.gz" sha256sums.txt "$tool" "$archive/promtool"
+      ;;
     regctl)
       # renovate: datasource=github-releases depName=regclient/regclient
       version=v0.12.1

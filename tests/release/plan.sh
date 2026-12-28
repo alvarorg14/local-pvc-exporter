@@ -109,6 +109,22 @@ plan select
 expect_skip
 expect_failure check 1.0.0 "$(git rev-parse HEAD)"
 
+mkdir -p docs tests/monitoring charts/local-pvc-exporter/dashboards
+printf 'Monitoring guide\n' > docs/monitoring.md
+printf 'Monitoring fixtures\n' > tests/monitoring/README.md
+commit_changes 'Monitoring documentation and validation only'
+plan select
+expect_skip
+
+printf '{"uid":"local-pvc-volumes"}\n' > charts/local-pvc-exporter/dashboards/persistent-volumes.json
+commit_changes 'Ship a dashboard'
+plan select
+expect_output "commit=$(git rev-parse HEAD)"
+git rm -q charts/local-pvc-exporter/dashboards/persistent-volumes.json
+commit_changes 'Revert dashboard change'
+plan select
+expect_skip
+
 printf 'go 1.27.5\n' >> go.mod
 commit_changes 'Security update to the runtime toolchain'
 git tag 0.3.2-rc.0

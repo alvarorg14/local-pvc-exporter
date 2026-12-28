@@ -61,6 +61,7 @@ categories:
         - charts/local-pvc-exporter/values.yaml
         - charts/local-pvc-exporter/values.schema.json
         - charts/local-pvc-exporter/templates/**
+        - charts/local-pvc-exporter/dashboards/**
         - charts/local-pvc-exporter/charts/**
         - charts/local-pvc-exporter/Chart.lock
         - charts/local-pvc-exporter/.helmignore

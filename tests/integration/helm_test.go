@@ -35,6 +35,8 @@ func TestChartDefaultsAndReusedValues(t *testing.T) {
 discovery: null
 probes: null
 networkPolicy: null
+dashboards: null
+prometheusRule: null
 hostRootRecursiveReadOnly: null
 serviceMonitor:
   honorLabels: null
@@ -49,7 +51,7 @@ image:
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			objects := decodeChart(t, tt.values)
-			for _, kind := range []string{"NetworkPolicy", "ServiceMonitor"} {
+			for _, kind := range []string{"NetworkPolicy", "ServiceMonitor", "ConfigMap", "PrometheusRule"} {
 				if _, exists := objects[kind]; exists {
 					t.Errorf("unexpected %s", kind)
 				}

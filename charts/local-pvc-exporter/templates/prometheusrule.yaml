@@ -1,0 +1,159 @@
+{{- $config := .Values.prometheusRule | default dict -}}
+{{- if $config.enabled -}}
+{{- $selectors := $config.targetSelector | default dict -}}
+{{- if not $selectors.job -}}
+  {{- fail "prometheusRule.targetSelector requires a non-empty job label" -}}
+{{- end -}}
+{{- $matchers := list -}}
+{{- range $label, $value := $selectors -}}
+  {{- $matchers = append $matchers (printf "%s=%s" $label (toJson $value)) -}}
+{{- end -}}
+{{- $scope := printf "{%s}" (join "," $matchers) -}}
+{{- $metric := printf "%s_" .Values.metricPrefix -}}
+{{- $up := printf "up%s" $scope -}}
+{{- $reachable := printf "and on (cluster, job, instance) (%s == 1)" $up -}}
+{{- $freshness := int64 $config.freshnessThresholdSeconds -}}
+{{- $runbook := "https://github.com/alvarorg14/local-pvc-exporter/blob/main/docs/monitoring.md#alert-troubleshooting" -}}
+{{- $target := "{{ $labels.job }}/{{ $labels.instance }}" -}}
+{{- $pvc := printf "PVC {{ $labels.%s }}/{{ $labels.persistentvolumeclaim }} (PV {{ $labels.persistentvolume }}) on {{ $labels.%s }}" $config.pvcNamespaceLabel $config.nodeLabel -}}
+{{- $filesystem := printf "filesystem {{ $labels.filesystem_id }} on {{ $labels.%s }}" $config.nodeLabel -}}
+{{- $routing := $config.additionalAlertLabels | default dict -}}
+{{- $reserved := list "alertname" "severity" "cluster" "job" "instance" "namespace" "exported_namespace" "node" "exported_node" "persistentvolumeclaim" "persistentvolume" "storageclass" "volume_type" "filesystem_id" "pod" "service" "endpoint" "container" -}}
+{{- range $label, $_ := $routing -}}
+  {{- if or (has $label $reserved) (hasKey $selectors $label) -}}
+    {{- fail (printf "prometheusRule.additionalAlertLabels cannot overwrite %s" $label) -}}
+  {{- end -}}
+{{- end -}}
+{{- $rules := list -}}
+{{- $settings := $config.rules | default dict -}}
+{{- $pressure := list
+  (dict "key" "pvcUsage" "name" "VolumeUsage"
+    "ratio" "used_ratio"
+    "timestamp" "volume_last_success_timestamp_seconds"
+    "subject" $pvc "measure" "declared capacity usage"
+    "check" "Inspect directory growth and verify the PV size and any enforced quota.")
+  (dict "key" "filesystemAvailable" "name" "FilesystemAvailableSpace"
+    "ratio" "filesystem_available_ratio"
+    "timestamp" "filesystem_last_success_timestamp_seconds"
+    "subject" $filesystem "measure" "space available to unprivileged users"
+    "check" "Check reserved blocks, shared workloads, and other writers on the filesystem." "descending" true)
+  (dict "key" "filesystemInodes" "name" "FilesystemInodeUsage"
+    "ratio" "filesystem_inodes_used_ratio"
+    "timestamp" "filesystem_last_success_timestamp_seconds"
+    "subject" $filesystem "measure" "inode usage"
+    "check" "Find workloads creating large numbers of files on the filesystem.")
+-}}
+{{- range $item := $pressure -}}
+  {{- $rule := get $settings $item.key | default dict -}}
+  {{- if $rule.enabled -}}
+    {{- $warn := float64 $rule.warningThreshold -}}
+    {{- $crit := float64 $rule.criticalThreshold -}}
+    {{- if or (and $item.descending (le $warn $crit)) (and (not $item.descending) (ge $warn $crit)) -}}
+      {{- fail (printf "prometheusRule.rules.%s has invalid warning and critical threshold ordering" $item.key) -}}
+    {{- end -}}
+    {{- $ratio := printf "%s%s%s" $metric $item.ratio $scope -}}
+    {{- $observed := printf "%s%s%s" $metric $item.timestamp $scope -}}
+    {{- $comparison := ternary "<=" ">=" (default false $item.descending) -}}
+    {{- $exclude := ternary ">" "<" (default false $item.descending) -}}
+    {{- $valid := printf "and (%s > 0) and (time() - %s < %d) %s" $observed $observed $freshness $reachable -}}
+    {{- if eq $item.key "pvcUsage" -}}
+      {{- $valid = printf "and (%scapacity_%s%s > 0) %s" $metric $.Values.unit $scope $valid -}}
+    {{- end -}}
+    {{- range $severity := list "warning" "critical" -}}
+      {{- $threshold := ternary $warn $crit (eq $severity "warning") -}}
+      {{- $duration := get $rule (printf "%sFor" $severity) -}}
+      {{- $expression := printf "%s %s %v" $ratio $comparison $threshold -}}
+      {{- if eq $severity "warning" -}}
+        {{- $expression = printf "(%s) and (%s %s %v)" $expression $ratio $exclude $crit -}}
+      {{- end -}}
+      {{- $description := printf "The latest known valid %s for %s via %s is {{ humanizePercentage $value }} (threshold %s %g%%). %s" $item.measure $item.subject $target $comparison (mulf $threshold 100) $item.check -}}
+      {{- $rules = append $rules (dict
+        "alert" (printf "LocalPVC%s%s" $item.name (title $severity))
+        "expr" (printf "%s %s" $expression $valid)
+        "for" $duration
+        "labels" (merge (dict "severity" $severity) $routing)
+        "annotations" (dict "summary" (printf "%s on %s" (title $item.measure) $item.subject) "description" $description "runbook_url" $runbook))
+      -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $attempt := printf "%slast_scrape_attempt_timestamp_seconds%s" $metric $scope -}}
+{{- $health := list
+  (dict "key" "exporterDown" "name" "ExporterDown" "severity" "critical"
+    "expression" (printf "%s == 0" $up)
+    "summary" (printf "Exporter target %s is unreachable" $target)
+    "description" "Prometheus cannot scrape this exporter. Check the Pod, endpoints, network policy and Prometheus scrape error.")
+  (dict "key" "noTargets" "name" "ExporterNoTargets" "severity" "critical"
+    "expression" (printf "absent(%s)" $up)
+    "summary" "No exporter targets match the configured selector"
+    "description" "Prometheus has no targets in the configured scope for job {{ $labels.job }}. Check service discovery, relabeling and exporter scheduling.")
+  (dict "key" "discoveryFailed" "name" "ExporterDiscoveryFailed"
+    "expression" (printf "(%sdiscovery_success%s == 0) and (%s > 0) %s" $metric $scope $attempt $reachable)
+    "summary" (printf "Discovery failed on %s" $target)
+    "description" "The last completed cycle could not discover volumes. Check exporter logs, Kubernetes API connectivity and read permissions.")
+  (dict "key" "collectionStale" "name" "ExporterCollectionStale" "severity" "critical"
+    "timestamp" "last_scrape_attempt_timestamp_seconds" "age" (int64 $config.collectionStaleAfterSeconds)
+    "subject" $target "measure" "completed collection"
+    "check" "Inspect exporter logs, discovery latency and directory walk duration.")
+  (dict "key" "volumeMeasurementFailed" "name" "VolumeMeasurementFailed"
+    "status" "volume_scrape_success"
+    "subject" $pvc "measure" "directory measurement"
+    "check" "Check exporter logs, the host path and mount permissions.")
+  (dict "key" "volumeFilesystemObservationFailed" "name" "VolumeFilesystemObservationFailed"
+    "status" "volume_filesystem_scrape_success"
+    "subject" $pvc "measure" "backing filesystem observation"
+    "check" "Check exporter logs, mount availability and filesystem access.")
+  (dict "key" "volumeMeasurementStale" "name" "VolumeMeasurementStale"
+    "timestamp" "volume_last_success_timestamp_seconds"
+    "subject" $pvc "measure" "successful directory measurement"
+    "check" "Check the latest measurement status, walk timeouts and cache age.")
+  (dict "key" "volumeFilesystemObservationStale" "name" "VolumeFilesystemObservationStale"
+    "timestamp" "volume_filesystem_last_success_timestamp_seconds"
+    "subject" $pvc "measure" "successful backing filesystem observation"
+    "check" "Check the PVC mount, probe status and the age of its mapping.")
+  (dict "key" "filesystemObservationStale" "name" "FilesystemObservationStale"
+    "timestamp" "filesystem_last_success_timestamp_seconds"
+    "subject" $filesystem "measure" "successful observation"
+    "check" "Check probe failures for PVCs associated with the filesystem.")
+-}}
+{{- range $item := $health -}}
+  {{- $rule := get $settings $item.key | default dict -}}
+  {{- if $rule.enabled -}}
+    {{- $expression := $item.expression -}}
+    {{- $summary := $item.summary -}}
+    {{- $description := $item.description -}}
+    {{- if $item.status -}}
+      {{- $expression = printf "%s%s%s == 0 %s" $metric $item.status $scope $reachable -}}
+      {{- $summary = printf "Failed %s for %s" $item.measure $item.subject -}}
+      {{- $description = printf "The latest %s for %s via %s failed. %s" $item.measure $item.subject $target $item.check -}}
+    {{- else if $item.timestamp -}}
+      {{- $age := default $freshness $item.age -}}
+      {{- $observed := printf "%s%s%s" $metric $item.timestamp $scope -}}
+      {{- $expression = printf "(time() - %s > %d) and (%s > 0) %s" $observed $age $observed $reachable -}}
+      {{- $summary = printf "Stale %s for %s" $item.measure $item.subject -}}
+      {{- $description = printf "The latest %s for %s via %s was {{ printf \"%%.0f\" $value }} seconds ago (threshold %d seconds). %s" $item.measure $item.subject $target $age $item.check -}}
+    {{- end -}}
+    {{- $rules = append $rules (dict
+      "alert" (printf "LocalPVC%s" $item.name)
+      "expr" $expression
+      "for" $rule.for
+      "labels" (merge (dict "severity" ($item.severity | default "warning")) $routing)
+      "annotations" (dict "summary" $summary "description" $description "runbook_url" $runbook))
+    -}}
+  {{- end -}}
+{{- end -}}
+{{- if $rules }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "local-pvc-exporter.fullname" . }}
+  namespace: {{ default .Release.Namespace $config.namespace | quote }}
+  labels:
+    {{- include "local-pvc-exporter.monitoringLabels" (dict "root" . "labels" $config.labels) | nindent 4 }}
+spec:
+  groups:
+    - name: local-pvc-exporter
+      rules:
+        {{- toYaml $rules | nindent 8 }}
+{{- end -}}
+{{- end -}}

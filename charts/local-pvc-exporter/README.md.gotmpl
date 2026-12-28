@@ -49,6 +49,14 @@ Nonempty discovery lists render as comma-separated arguments, so use list entrie
 
 Enable `serviceMonitor.honorLabels` to preserve conflicting exporter labels, such as a PVC's `namespace`, when the Prometheus instance permits it. Prometheus Operator's `overrideHonorLabels` can force conflict renaming. Enabling this value can change stored series labels. The chart passes relabeling lists directly to the endpoint as `relabelings` and `metricRelabelings`. Keep `serviceMonitor.scrapeTimeout` at or below `serviceMonitor.interval`. Prometheus reads cached data independently of the exporter's background `scrapeInterval` and the per-volume `duTimeout`. [Prometheus Operator API](https://prometheus-operator.dev/docs/api-reference/api/)
 
+## Grafana dashboards and alert rules
+
+The chart packages three importable dashboards under `dashboards/`. Enable `dashboards.enabled` to create one ConfigMap per dashboard. Point the Grafana sidecar at `dashboards.namespace` and configure its discovery label to match `dashboards.labels`. Set `dashboards.datasourceUid` to initialize the datasource variable. The dashboards inherit `metricPrefix` and `unit` from the chart settings.
+
+Enable `prometheusRule.enabled` with an explicit `prometheusRule.targetSelector.job` to create a PrometheusRule for selected exporter targets. Configure metadata labels and namespace for Prometheus selection, and use `additionalAlertLabels` for alert routing. All pressure settings use ratios from 0 to 1. Set the observation freshness and collection age thresholds in seconds and configure positive Prometheus durations for individual alerts. Pressure and stale rules use observation timestamps from the exporter. For installations with conflicted labels, inspect the ingested series and configure the appropriate `pvcNamespaceLabel` and `nodeLabel` under each monitoring feature.
+
+The dashboard ConfigMaps, PrometheusRule, and ServiceMonitor can be enabled independently. The [monitoring guide](../../docs/monitoring.md) covers installation, manual import, standalone Prometheus, and all default alerts. Start with the [example values](../../docs/monitoring-values.yaml) for a complete installation.
+
 ## Optional deployment security
 
 The chart can create an ingress-only NetworkPolicy. Set `networkPolicy.ingressFrom` to standard peers that match your scrapers. The policy uses the container port. An empty peer list allows no ingress under this policy. Enforcement requires a supporting network plugin. Other matching policies are additive, and node-originated traffic follows Kubernetes and network plugin semantics. [Kubernetes NetworkPolicies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)

@@ -346,6 +346,136 @@
           }
         }
       }
+    },
+    "dashboards": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "pvcNamespaceLabel": {
+          "enum": ["namespace", "exported_namespace"]
+        },
+        "nodeLabel": {
+          "enum": ["node", "exported_node"]
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "datasourceUid": {
+          "type": "string"
+        }
+      }
+    },
+    "prometheusRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "pvcNamespaceLabel": {
+          "enum": ["namespace", "exported_namespace"]
+        },
+        "nodeLabel": {
+          "enum": ["node", "exported_node"]
+        },
+        "targetSelector": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]*$|^_[a-zA-Z0-9][a-zA-Z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "additionalAlertLabels": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]*$|^_[a-zA-Z0-9][a-zA-Z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "freshnessThresholdSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "collectionStaleAfterSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "pvcUsage": {
+              "$ref": "#/definitions/pressureAlertConfig"
+            },
+            "filesystemAvailable": {
+              "$ref": "#/definitions/pressureAlertConfig"
+            },
+            "filesystemInodes": {
+              "$ref": "#/definitions/pressureAlertConfig"
+            },
+            "exporterDown": {
+              "$ref": "#/definitions/healthAlertConfig"
+            },
+            "noTargets": {
+              "$ref": "#/definitions/healthAlertConfig"
+            },
+            "discoveryFailed": {
+              "$ref": "#/definitions/healthAlertConfig"
+            },
+            "collectionStale": {
+              "$ref": "#/definitions/healthAlertConfig"
+            },
+            "volumeMeasurementFailed": {
+              "$ref": "#/definitions/healthAlertConfig"
+            },
+            "volumeFilesystemObservationFailed": {
+              "$ref": "#/definitions/healthAlertConfig"
+            },
+            "volumeMeasurementStale": {
+              "$ref": "#/definitions/healthAlertConfig"
+            },
+            "volumeFilesystemObservationStale": {
+              "$ref": "#/definitions/healthAlertConfig"
+            },
+            "filesystemObservationStale": {
+              "$ref": "#/definitions/healthAlertConfig"
+            }
+          }
+        }
+      }
     }
   },
   "definitions": {
@@ -374,6 +504,61 @@
       "not": {
         "pattern": "(^|/)\\.\\.(/|\\s*$)|,|\u0000"
       }
+    },
+    "positivePrometheusDuration": {
+      "type": "string",
+      "pattern": "^([0-9]+y)?([0-9]+w)?([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?([0-9]+ms)?$",
+      "not": {
+        "pattern": "^[^1-9]*$"
+      }
+    },
+    "pressureAlertConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "warningThreshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "criticalThreshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "warningFor": {
+          "$ref": "#/definitions/positivePrometheusDuration"
+        },
+        "criticalFor": {
+          "$ref": "#/definitions/positivePrometheusDuration"
+        }
+      },
+      "required": [
+        "enabled",
+        "warningThreshold",
+        "criticalThreshold",
+        "warningFor",
+        "criticalFor"
+      ]
+    },
+    "healthAlertConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "for": {
+          "$ref": "#/definitions/positivePrometheusDuration"
+        }
+      },
+      "required": [
+        "enabled",
+        "for"
+      ]
     }
   }
 }

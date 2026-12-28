@@ -136,9 +136,14 @@ jobs:
           ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
 
-      - name: Install Helm
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install Helm and promtool
         run: |
-          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" helm
+          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" helm promtool
           echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
 
       - name: Lint chart
@@ -149,6 +154,9 @@ jobs:
 
       - name: Package chart
         run: helm package charts/local-pvc-exporter
+
+      - name: Validate monitoring assets
+        run: make test-monitoring
 
   goreleaser:
     runs-on: ubuntu-latest
