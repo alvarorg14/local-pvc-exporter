@@ -109,8 +109,8 @@ type resource struct {
 		Name, Namespace     string
 		Labels, Annotations map[string]string
 	}
-	Spec json.RawMessage
-	Data map[string]string
+	Spec, Rules, Subjects, RoleRef json.RawMessage
+	Data                           map[string]string
 }
 
 type rule struct {
@@ -227,6 +227,7 @@ func readRules(t *testing.T, resources map[string][]resource) ruleFile {
 
 func TestMonitoringChart(t *testing.T) {
 	baseline := decode(t, chart, "")
+	longNameBaseline := decode(t, chart, "fullnameOverride: a-very-long-exporter-release-name-for-resource-name-length-testing")
 	policy := decode(t, chart, ruleValues)
 	custom := decode(t, chart, customValues)
 	onlyDashboards := decode(t, chart, "dashboards: {enabled: true}")
@@ -248,17 +249,19 @@ func TestMonitoringChart(t *testing.T) {
 					t.Errorf("%s count = %d, want %d", kind, got, want)
 				}
 			}
+			rbacBaseline := baseline
+			if tt.dash == 3 && tt.rule == 1 {
+				rbacBaseline = longNameBaseline
+			}
 			for _, kind := range []string{"ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding", "ServiceAccount"} {
-				// Fullname is customized in the combined case.
-				want := baseline[kind]
-				if tt.dash == 3 && tt.rule == 1 {
-					want = decode(t, chart, "fullnameOverride: a-very-long-exporter-release-name-for-resource-name-length-testing")[kind]
-				}
-				if !reflect.DeepEqual(tt.resources[kind], want) {
+				if !reflect.DeepEqual(tt.resources[kind], rbacBaseline[kind]) {
 					t.Errorf("%s differs from the baseline", kind)
 				}
 			}
 		})
+	}
+	if count := len(readRules(t, policy).Groups[0].Rules); count != 14 {
+		t.Errorf("default rule count = %d, want 14", count)
 	}
 	for _, cm := range onlyDashboards["ConfigMap"] {
 		if cm.Metadata.Namespace != "exporter" || cm.Metadata.Labels["grafana_dashboard"] != "1" {
