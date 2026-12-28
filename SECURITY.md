@@ -76,6 +76,8 @@ Workflows declare read-only permissions by default. Pull requests run without pe
 
 External Actions use verified upstream commit SHAs with version comments. Docker base images and the Dockerfile frontend use tags with immutable digests. CI tools use explicit versions and verify downloaded archives against upstream SHA-256 checksums or release asset digests. Go verifies the pinned `govulncheck` module through its checksum database.
 
+Enable the dependency graph and Dependabot alerts in **Settings → Advanced Security** and ensure the installed Renovate App can read those alerts. Renovate prioritizes fixes with a known patched version and requests the lowest available fix. Alert PRs can skip ordinary scheduling and release-age delays, while compatible fixes still go through the required checks and approval. The **Renovate Policy** workflow evaluates PR scope from the protected base and reports its decision on the head SHA. See [the merge policy](CONTRIBUTING.md#trusted-checks-and-rollout).
+
 ### Software bills of materials
 
 Syft generates SPDX JSON from the Linux AMD64 and ARM64 binaries and the corresponding production container images. CI publishes all four in `snapshot-sboms`. Published releases include two `*_linux_<arch>.spdx.json` binary SBOMs covered by `checksums.txt` and two `*_image_linux_<arch>.spdx.json` image SBOMs covered by `image-sbom-checksums.txt`. Image documents identify the built image by digest. Release image documents use each platform's published GHCR manifest digest.
@@ -91,6 +93,8 @@ The [repository settings](CONTRIBUTING.md#required-checks-on-main) define which 
 ### Security Updates
 
 Security fixes normally receive a patch version. Use the `bug` policy label for a code fix or `dependencies` for a runtime dependency update. After the fix merges to `main`, a maintainer can dispatch a live run of **Automated Release** to expedite publication through the usual gates. Coordinate announcement and disclosure through the advisory and finalized GitHub Release. See [the manual release procedure](CONTRIBUTING.md#manual-releases-and-dry-runs).
+
+If the fix needs application changes, a breaking dependency update, or coordinated Kubernetes updates, prepare and review the fix as a maintainer PR. Use private advisory collaboration when disclosure is pending. Re-run the Go and image scans after resolving the affected dependency or runtime image.
 
 ### Responsible Disclosure Timeline
 

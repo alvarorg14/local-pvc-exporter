@@ -7,6 +7,31 @@
     "helpers:pinGitHubActionDigests",
     "docker:pinDigests"
   ],
+  "labels": ["dependencies"],
+  "automerge": false,
+  "automergeType": "pr",
+  "platformAutomerge": true,
+  "automergeStrategy": "squash",
+  "rebaseWhen": "behind-base-branch",
+  "prConcurrentLimit": 5,
+  "branchConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "timezone": "Etc/UTC",
+  "schedule": ["* 0-5 * * 1-5"],
+  "minimumReleaseAgeBehaviour": "timestamp-required",
+  "internalChecksFilter": "strict",
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "addLabels": ["security"],
+    "minimumReleaseAge": null,
+    "prConcurrentLimit": 3,
+    "branchConcurrentLimit": 3,
+    "vulnerabilityFixStrategy": "lowest"
+  },
+  "lockFileMaintenance": {
+    "enabled": false,
+    "automerge": false
+  },
   "ignorePaths": [
     "**/node_modules/**",
     "**/bower_components/**",
@@ -29,8 +54,160 @@
       "labels": ["ci"]
     },
     {
-      "groupName": "k8s.io packages",
-      "matchPackageNames": ["/k8s.io/*/"]
+      "description": "Refresh go.sum without allowing ordinary module updates to require a newer Go toolchain.",
+      "matchManagers": ["gomod"],
+      "matchDatasources": ["go"],
+      "postUpdateOptions": ["gomodTidy"],
+      "constraintsFiltering": "strict"
+    },
+    {
+      "description": "Propose standalone indirect updates only on request from the dashboard or a vulnerability alert.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["indirect"],
+      "enabled": true,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["require"],
+      "separateMinorPatch": true
+    },
+    {
+      "description": "Apply the observation period while looking up direct Go module patches.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["go.mod"],
+      "matchDepTypes": ["require"],
+      "matchUpdateTypes": ["patch"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Allow direct Go module patches with regular version tags.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["go.mod"],
+      "matchDepTypes": ["require"],
+      "matchCurrentVersion": "/^v[0-9]+\\.[0-9]+\\.[0-9]+$/",
+      "matchNewValue": "/^v[0-9]+\\.[0-9]+\\.[0-9]+$/",
+      "matchUpdateTypes": ["patch"],
+      "automerge": true
+    },
+    {
+      "description": "Observe Prometheus client minor releases for seven days.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["go.mod"],
+      "matchDepTypes": ["require"],
+      "matchPackageNames": ["github.com/prometheus/client_golang"],
+      "matchUpdateTypes": ["minor"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Allow stable Prometheus client minor updates.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["go.mod"],
+      "matchDepTypes": ["require"],
+      "matchPackageNames": ["github.com/prometheus/client_golang"],
+      "matchCurrentVersion": "/^v[1-9][0-9]*\\.[0-9]+\\.[0-9]+$/",
+      "matchNewValue": "/^v[1-9][0-9]*\\.[0-9]+\\.[0-9]+$/",
+      "matchUpdateTypes": ["minor"],
+      "automerge": true
+    },
+    {
+      "description": "Update the three Kubernetes client modules together and keep minor upgrades separate.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["require"],
+      "matchPackageNames": ["k8s.io/api", "k8s.io/apimachinery", "k8s.io/client-go"],
+      "groupName": "Kubernetes client libraries",
+      "minimumGroupSize": 3
+    },
+    {
+      "description": "Raise an individual Kubernetes advisory promptly for a maintainer to coordinate an aligned fix.",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["k8s.io/api", "k8s.io/apimachinery", "k8s.io/client-go"],
+      "matchJsonata": ["isVulnerabilityAlert = true"],
+      "minimumGroupSize": 1,
+      "automerge": false
+    },
+    {
+      "description": "Track the Go directive explicitly.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["go.mod"],
+      "matchDepTypes": ["golang"],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Match Go toolchain versions to the Alpine builder tag.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["Dockerfile"],
+      "matchPackageNames": ["golang"],
+      "versionCompatibility": "^(?<version>\\d+\\.\\d+\\.\\d+)-(?<compatibility>alpine)$",
+      "versioning": "semver"
+    },
+    {
+      "description": "Group Go version changes across go.mod and the Docker builder.",
+      "matchManagers": ["gomod", "dockerfile"],
+      "matchFileNames": ["go.mod", "Dockerfile"],
+      "matchPackageNames": ["go", "golang"],
+      "separateMinorPatch": true
+    },
+    {
+      "matchManagers": ["gomod", "dockerfile"],
+      "matchFileNames": ["go.mod", "Dockerfile"],
+      "matchPackageNames": ["go", "golang"],
+      "matchUpdateTypes": ["patch", "minor", "major"],
+      "groupName": "Go toolchain",
+      "minimumGroupSize": 2
+    },
+    {
+      "matchManagers": ["gomod", "dockerfile"],
+      "matchFileNames": ["go.mod", "Dockerfile"],
+      "matchPackageNames": ["go", "golang"],
+      "matchUpdateTypes": ["patch"],
+      "minimumReleaseAge": "3 days",
+      "automerge": true
+    },
+    {
+      "description": "Allow Go builder digest refreshes for the pinned Alpine tag.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["Dockerfile"],
+      "matchPackageNames": ["golang"],
+      "matchCurrentValue": "/^\\d+\\.\\d+\\.\\d+-alpine$/",
+      "matchUpdateTypes": ["digest"],
+      "minimumReleaseAge": "3 days",
+      "automerge": true
+    },
+    {
+      "description": "Refresh both pinned distroless runtime digests together. GCR provides no Renovate release timestamp for this digest.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["Dockerfile", "Dockerfile.goreleaser"],
+      "matchPackageNames": ["gcr.io/distroless/static-debian13"],
+      "matchCurrentValue": "nonroot",
+      "matchUpdateTypes": ["digest"],
+      "groupName": "Distroless runtime digest",
+      "minimumGroupSize": 2,
+      "automerge": true
+    },
+    {
+      "description": "Allow patches of tools used for linting only.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": [".github/scripts/install-tools.sh"],
+      "matchPackageNames": ["rhysd/actionlint", "koalaman/shellcheck", "golangci/golangci-lint"],
+      "matchUpdateTypes": ["patch"],
+      "minimumReleaseAge": "3 days",
+      "automerge": true
+    },
+    {
+      "description": "Allow minor updates for stable lint tools.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": [".github/scripts/install-tools.sh"],
+      "matchPackageNames": ["rhysd/actionlint", "golangci/golangci-lint"],
+      "matchCurrentVersion": "/^v[1-9][0-9]*\\.[0-9]+\\.[0-9]+$/",
+      "matchUpdateTypes": ["minor"],
+      "minimumReleaseAge": "7 days",
+      "automerge": true
+    },
+    {
+      "description": "A dashboard request can open a held update for review but cannot queue it.",
+      "matchJsonata": ["pendingChecks = true"],
+      "automerge": false
     }
   ],
   "kubernetes": {
@@ -51,6 +228,13 @@
         "(?:buildkit=|image: )(?<depName>moby\/buildkit|kindest\/node):(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>npm) depName=(?<depName>renovate)\\s+npm exec --yes --package renovate@(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ]
     }
   ]
 }
