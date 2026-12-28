@@ -188,7 +188,7 @@ flowchart LR
 
 ## 💻 Local Development
 
-Requires Go 1.26+ and [golangci-lint](https://golangci-lint.run/) for linting.
+Requires Go 1.27.5 or later and [golangci-lint](https://golangci-lint.run/) for linting. Use the version in `go.mod` to match CI and release builds.
 
 Run `make help` to list all available targets:
 
