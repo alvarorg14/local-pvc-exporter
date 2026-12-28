@@ -208,6 +208,12 @@
       "description": "A dashboard request can open a held update for review but cannot queue it.",
       "matchJsonata": ["pendingChecks = true"],
       "automerge": false
+    },
+    {
+      "description": "Keep the exporter Helm image version tied to the chart appVersion.",
+      "matchManagers": ["helm-values"],
+      "matchPackageNames": ["ghcr.io/alvarorg14/local-pvc-exporter"],
+      "enabled": false
     }
   ],
   "kubernetes": {
