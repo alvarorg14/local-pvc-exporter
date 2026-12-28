@@ -11,8 +11,9 @@ permissions:
   statuses: write
 
 concurrency:
+  # Serialize evaluations of the same PR revision. Each run reads live PR state.
   group: ${{ github.workflow }}-${{ github.event.number }}-${{ github.event.pull_request.head.sha }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   evaluate:

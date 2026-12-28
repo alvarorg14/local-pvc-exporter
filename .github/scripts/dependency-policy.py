@@ -1,5 +1,7 @@
 """Check dependency alignment in CI and classify Renovate diffs from trusted code."""
 
+from dataclasses import asdict, dataclass
+from enum import Enum
 import json
 import os
 from pathlib import Path
@@ -34,7 +36,69 @@ SHA = re.compile(r"[0-9a-f]{40}")
 REPOSITORY_ID = 1284806568
 RENOVATE_APP_ID = 2740
 RENOVATE_BOT_ID = 29139614
+GITHUB_WEB_FLOW_ID = 19864447
 CHECK = "Renovate merge eligibility"
+
+
+class Outcome(str, Enum):
+    AUTO_APPROVABLE = "AUTO_APPROVABLE"
+    MANUAL_REVIEW_REQUIRED = "MANUAL_REVIEW_REQUIRED"
+    REJECTED = "REJECTED"
+
+
+@dataclass(frozen=True)
+class Classification:
+    outcome: Outcome
+    reason: str
+    pr_number: int
+    head_sha: str
+    base_sha: str | None
+    trusted_renovate: bool | None
+    auto_merge_enabled: bool | None
+    evaluation_error: bool = False
+
+
+@dataclass(frozen=True)
+class AutoMergeRequest:
+    method: str | None
+    actor_id: int | None
+    actor_type: str | None
+
+    @property
+    def trusted(self):
+        return self.method == "squash" and self.actor_id == RENOVATE_BOT_ID and self.actor_type == "Bot"
+
+
+@dataclass(frozen=True)
+class PullRevision:
+    number: int
+    state: str
+    head_sha: str
+    base_sha: str
+    base_ref: str
+    base_repo_id: int
+    head_repo_id: int | None
+    author_id: int
+    author_type: str
+    app_id: int | None
+    auto_merge: AutoMergeRequest | None
+
+    @property
+    def trusted_renovate(self):
+        return (
+            self.base_ref == "main"
+            and self.base_repo_id == self.head_repo_id == REPOSITORY_ID
+            and self.author_id == RENOVATE_BOT_ID
+            and self.author_type == "Bot"
+            and self.app_id in (None, RENOVATE_APP_ID)
+        )
+
+    def classify(self, outcome, reason, *, evaluation_error=False):
+        return Classification(
+            outcome, reason, self.number, self.head_sha, self.base_sha,
+            self.trusted_renovate, self.auto_merge is not None,
+            evaluation_error,
+        )
 
 
 class ManualReview(Exception):
@@ -150,6 +214,7 @@ def check_image_updates(before, after, files):
     elif files == {"Dockerfile"}:
         require(
             old_builder[1] == new_builder[1]
+            and old_builder[3] != new_builder[3]
             and BUILDER.sub("BUILDER", old_docker) == BUILDER.sub("BUILDER", new_docker),
             "Only the digest of the existing Go builder tag may change.",
         )
@@ -157,6 +222,7 @@ def check_image_updates(before, after, files):
         require(
             files == DOCKERFILES
             and RUNTIME.search(old_docker)[1] == RUNTIME.search(new_docker)[1] == APPROVED_RUNTIME
+            and RUNTIME.search(old_docker)[2] != RUNTIME.search(new_docker)[2]
             and all(RUNTIME.sub("RUNTIME", before(path)) == RUNTIME.sub("RUNTIME", after(path)) for path in files),
             "Only coordinated digest changes to the existing distroless runtime qualify.",
         )
@@ -185,100 +251,191 @@ def check_scope(before, after, files):
     elif files & DOCKERFILES:
         check_image_updates(before, after, files)
     else:
-        require("go.mod" in files, "Standalone go.sum changes require review.")
+        require(files in ({"go.mod"}, {"go.mod", "go.sum"}), "Unexpected file group for a module update.")
         check_module_updates(before, after, files)
 
 
 def command(*args):
-    return subprocess.check_output(args, text=True, timeout=90)
+    return subprocess.check_output(args, timeout=90).decode("utf-8")
 
 
 def api(endpoint, *args):
     return json.loads(command("gh", "api", endpoint, *args))
 
 
-def trusted_pull(pr):
-    author = pr["user"]
-    app = pr.get("performed_via_github_app")
-    return (
-        pr["base"]["ref"] == "main"
-        and pr["base"]["repo"]["id"] == REPOSITORY_ID
-        and (pr["head"]["repo"] or {}).get("id") == REPOSITORY_ID
-        and author["id"] == RENOVATE_BOT_ID
-        and author["type"] == "Bot"
-        and (app is None or app["id"] == RENOVATE_APP_ID)
+def commit_sha(value):
+    if not isinstance(value, str) or not SHA.fullmatch(value):
+        raise ValueError("Invalid GitHub commit SHA.")
+    return value
+
+
+def github_id(value):
+    if type(value) is not int or value <= 0:
+        raise ValueError("Invalid GitHub numeric ID.")
+    return value
+
+
+def current_head(pr, event_head):
+    state = pr["state"]
+    if state not in ("open", "closed"):
+        raise ValueError("Invalid GitHub pull request state.")
+    return state == "open" and commit_sha(pr["head"]["sha"]) == event_head
+
+
+def read_auto_merge(request):
+    if request is None:
+        return None
+    if not isinstance(request, dict):
+        raise ValueError("Invalid GitHub auto-merge metadata.")
+    actor = request.get("enabled_by")
+    actor = actor if isinstance(actor, dict) else {}
+    actor_id, actor_type = actor.get("id"), actor.get("type")
+    method = request.get("merge_method")
+    return AutoMergeRequest(
+        method if isinstance(method, str) else None,
+        actor_id if type(actor_id) is int else None,
+        actor_type if isinstance(actor_type, str) else None,
+    )
+
+
+def read_revision(pr, number):
+    if github_id(pr["number"]) != number:
+        raise ValueError("GitHub returned a different pull request number.")
+    base, head, author = pr["base"], pr["head"], pr["user"]
+    head_repo, app = head["repo"], pr.get("performed_via_github_app")
+    if not isinstance(base["ref"], str) or not isinstance(author["type"], str):
+        raise ValueError("Invalid GitHub pull request metadata.")
+    return PullRevision(
+        number, pr["state"], commit_sha(head["sha"]), commit_sha(base["sha"]), base["ref"],
+        github_id(base["repo"]["id"]), None if head_repo is None else github_id(head_repo["id"]),
+        github_id(author["id"]), author["type"], None if app is None else github_id(app["id"]),
+        read_auto_merge(pr["auto_merge"]),
     )
 
 
 def check_revision(repo, base, head):
     commit = api(f"{repo}/commits/{head}")
+    if commit_sha(commit["sha"]) != head:
+        raise ValueError("GitHub returned a different head commit.")
+    if not isinstance(commit["parents"], list):
+        raise ValueError("Invalid GitHub commit ancestry.")
     require(
-        [parent["sha"] for parent in commit["parents"]] == [base],
+        [commit_sha(parent["sha"]) for parent in commit["parents"]] == [base],
         "Expected a single Renovate commit on the current base.",
     )
+    verification = commit["commit"]["verification"]
+    if type(verification["verified"]) is not bool:
+        raise ValueError("Invalid GitHub commit verification.")
+    author, committer = commit["author"], commit["committer"]
     require(
-        (commit["author"] or {}).get("id") == RENOVATE_BOT_ID
-        and (commit["committer"] or {}).get("login") == "web-flow"
-        and commit["commit"]["verification"]["verified"],
+        author is not None
+        and github_id(author["id"]) == RENOVATE_BOT_ID
+        and author["type"] == "Bot"
+        and committer is not None
+        and github_id(committer["id"]) == GITHUB_WEB_FLOW_ID
+        and committer["login"] == "web-flow"
+        and verification["verified"] is True
+        and verification["reason"] == "valid",
         "Expected a GitHub-verified commit from the installed Renovate App.",
     )
-    # Fetch objects for inspection only. The checkout and all executed code remain on the base.
-    command("git", "fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", "origin", head)
-    diff = command("git", "diff", "--raw", "--no-renames", "-z", base, head).rstrip("\0").split("\0")
+    # Fetch both revisions as data. The live base can be newer than the checkout.
+    command("git", "fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", "origin", base, head)
+    diff = command("git", "diff", "--raw", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", "-z", base, head)
+    entries = diff.removesuffix("\0").split("\0") if diff else []
     files = set()
-    for metadata, path in zip(diff[::2], diff[1::2], strict=True):
+    for metadata, path in zip(entries[::2], entries[1::2], strict=True):
         old_mode, new_mode, _, _, status = metadata.split()
         require((old_mode, new_mode, status) == (":100644", "100644", "M"), "Unexpected file operation.")
         files.add(path)
     check_scope(
-        lambda path: command("git", "show", f"{base}:{path}"),
-        lambda path: command("git", "show", f"{head}:{path}"),
+        lambda path: command("git", "cat-file", "blob", f"{base}:{path}"),
+        lambda path: command("git", "cat-file", "blob", f"{head}:{path}"),
         files,
     )
 
 
+def classify_pull_request(repo, revision):
+    """Classify a validated GitHub snapshot without publishing a status."""
+    if revision.state != "open" or revision.base_repo_id != REPOSITORY_ID or revision.base_ref != "main":
+        return revision.classify(
+            Outcome.REJECTED, "Expected an open pull request targeting the protected repository and branch.",
+            evaluation_error=True,
+        )
+    enabled = revision.auto_merge is not None
+    if not revision.trusted_renovate:
+        if enabled and revision.author_id == RENOVATE_BOT_ID:
+            return revision.classify(Outcome.REJECTED, "The Renovate pull request origin could not be verified.")
+        return revision.classify(Outcome.MANUAL_REVIEW_REQUIRED, "The pull request follows the ordinary review path.")
+    if enabled and not revision.auto_merge.trusted:
+        return revision.classify(Outcome.REJECTED, "A Renovate squash auto-merge request could not be verified.")
+    try:
+        check_revision(repo, revision.base_sha, revision.head_sha)
+    except ManualReview as err:
+        outcome = Outcome.REJECTED if enabled else Outcome.MANUAL_REVIEW_REQUIRED
+        return revision.classify(outcome, str(err))
+    except Exception as err:
+        return revision.classify(Outcome.REJECTED, f"{type(err).__name__}: {err}", evaluation_error=True)
+    if not enabled:
+        return revision.classify(Outcome.MANUAL_REVIEW_REQUIRED, "Native GitHub auto-merge is disabled.")
+    return revision.classify(Outcome.AUTO_APPROVABLE, "Verified the Renovate revision, scope, and auto-merge intent.")
+
+
+def final_status(result):
+    if result.evaluation_error:
+        return "error", "Policy evaluation failed. See the workflow log and rerun after resolving the error"
+    return {
+        Outcome.AUTO_APPROVABLE: ("success", "Renovate scope and intent verified. Required checks and review still apply"),
+        Outcome.MANUAL_REVIEW_REQUIRED: ("success", "Manual review required by the active branch ruleset"),
+        Outcome.REJECTED: ("failure", "Disable auto-merge and review this revision manually. See the workflow log"),
+    }[result.outcome]
+
+
 def evaluate_pull_request():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    repo = f"repos/{os.environ['GITHUB_REPOSITORY']}"
-    endpoint = f"{repo}/pulls/{int(event['number'])}"
-    pr = api(endpoint)
-    head, base = pr["head"]["sha"], pr["base"]["sha"]
-    if pr["state"] != "open" or head != event["pull_request"]["head"]["sha"]:
-        return
-    if not (SHA.fullmatch(head) and SHA.fullmatch(base)):
-        raise ValueError("Invalid GitHub commit SHA")
-
-    run_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+    number = github_id(event["number"])
+    head = commit_sha(event["pull_request"]["head"]["sha"])
+    repository = os.environ["GITHUB_REPOSITORY"]
+    repo = f"repos/{repository}"
+    endpoint = f"{repo}/pulls/{number}"
+    run_url = f"{os.environ['GITHUB_SERVER_URL']}/{repository}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
 
     def report(state, description):
         api(f"{repo}/statuses/{head}", "--method", "POST", "-f", f"state={state}",
             "-f", f"context={CHECK}", "-f", f"description={description}", "-f", f"target_url={run_url}")
 
-    report("pending", "Checking the pull request revision from the protected base")
-    trusted = trusted_pull(pr)
-    reason = "The pull request was not opened by the installed Renovate App in this repository."
-    if trusted:
-        try:
-            require(base == event["pull_request"]["base"]["sha"], "The base changed. Rebase before auto-merge.")
-            check_revision(repo, base, head)
-            reason = ""
-        except ManualReview as err:
-            reason = str(err)
-
-    current = api(endpoint)
-    if current["state"] != "open" or current["head"]["sha"] != head:
-        return
-    if current["base"]["sha"] != base:
-        reason = "The base changed. Rebase before auto-merge."
-    if reason:
-        print(f"Manual review required for {head}. {reason}")
-        if trusted and current["auto_merge"]:
-            report("failure", "Disable auto-merge and review this revision manually")
+    revision = None
+    try:
+        pr = api(endpoint)
+        if not current_head(pr, head):
+            print(f"Skipping PR #{number}: closed or superseded event head {head}.")
             return
-        report("success", "Manual review required by the active branch ruleset")
-    else:
-        print(f"Dependency changes on {head} match the permitted scope.")
-        report("success", "Dependency scope verified. Required checks and approval still apply")
+        report("pending", "Checking the pull request revision from the protected base")
+        for _ in range(2):
+            revision = read_revision(pr, number)
+            result = classify_pull_request(repo, revision)
+            pr = api(endpoint)
+            if not current_head(pr, head):
+                print(f"Discarding PR #{number} evaluation: closed or superseded head {head}.")
+                return
+            if read_revision(pr, number) == revision:
+                report(*final_status(result))
+                break
+            print(f"PR #{number} changed during evaluation of {head}. Discarding that result.")
+        else:
+            raise RuntimeError("The pull request kept changing during evaluation. Rerun the policy check.")
+    except Exception as err:
+        result = Classification(
+            Outcome.REJECTED, f"{type(err).__name__}: {err}", number, head,
+            revision.base_sha if revision else None,
+            revision.trusted_renovate if revision else None,
+            revision.auto_merge is not None if revision else None,
+            evaluation_error=True,
+        )
+        print(json.dumps(asdict(result)), flush=True)
+        report(*final_status(result))
+        return result
+    print(json.dumps(asdict(result)), flush=True)
+    return result
 
 
 if __name__ == "__main__":
@@ -288,6 +445,8 @@ if __name__ == "__main__":
         except ManualReview as err:
             sys.exit(str(err))
     elif not sys.argv[1:]:
-        evaluate_pull_request()
+        result = evaluate_pull_request()
+        if result is not None and result.evaluation_error:
+            sys.exit(1)
     else:
         sys.exit("Usage: dependency-policy.py [alignment]")

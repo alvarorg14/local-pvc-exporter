@@ -8,6 +8,8 @@ Renovate proposes and queues compatible updates. GitHub waits for required check
 
 [`renovate.json`](renovate.json) manages Go modules and the Go directive, Docker image tags and digests, pinned GitHub Actions, CI and release tools, and Kind and integration fixture images. Regular branch creation is scheduled Monday through Friday from 00:00 to 06:00 UTC, with up to five ordinary branches and pull requests and two new PRs per hour. Renovate requests rebases when branches fall behind `main`.
 
+The Helm values manager skips `ghcr.io/alvarorg14/local-pvc-exporter`. Release packaging sets the chart's `appVersion` to the corresponding exporter image version, and the empty default `image.tag` lets the chart use that version. Users can still supply an explicit tag. Close the pending image pin PR without merging it once the exclusion reaches `main`. [PR #50](https://github.com/alvarorg14/local-pvc-exporter/pull/50)
+
 | Updates eligible for squash auto-merge | Minimum age and scope |
 |---|---|
 | Direct Go module patches with regular version tags | Three days. A module PR may carry up to five compatible indirect patch changes to maintain the module graph. |
@@ -25,10 +27,24 @@ Major updates, most minor updates, pre-1.0 minor releases, standalone indirect u
 
 Vulnerability alerts request the lowest patched version and can bypass ordinary scheduling and observation periods. Special alert limits are three branches and three pull requests. A Kubernetes advisory can open an individual PR promptly for a maintainer to coordinate an aligned fix. Alert PRs keep their `dependencies` or `ci` policy label and may carry `security` as a tracking label. All merge and release gates still apply. See [the security policy](SECURITY.md#ci-and-release-security).
 
+### Renovate policy outcomes
+
+The policy logs a JSON classification containing the outcome, reason, PR number, exact head and base SHAs, trusted Renovate identity, and native auto-merge state. An evaluation error can leave fields unknown. The GitHub commit status is a branch protection signal. Its success state allows the PR to proceed through the required checks and human review.
+
+| Classification | Commit status | When it applies |
+|---|---|---|
+| `AUTO_APPROVABLE` | Success | A same-repository Renovate PR has one verified commit on the live `main` revision, meets the dependency policy, and GitHub identifies Renovate as the actor that enabled native squash auto-merge. The required human review still applies. |
+| `MANUAL_REVIEW_REQUIRED` | Success | An ordinary PR follows the usual review path, as does a Renovate PR with auto-merge disabled, including dependency changes outside the permitted scope. |
+| `REJECTED` | Failure or error | A Renovate auto-merge request is out of policy or its origin cannot be verified, or the evaluation encounters invalid metadata, an API or Git failure, or state that keeps changing. |
+
+The workflow serializes evaluations for each PR and head SHA. It reads the live PR, marks the event head pending, and confirms the open state, head, base, identity, and auto-merge request before publishing the final status. A superseded or closed PR evaluation stops without publishing a final verdict. If the base or auto-merge metadata changes on the same head, the workflow discards the result and reevaluates once. Persistent changes or evaluation errors block the event head. A canceled run or a GitHub outage can leave a pending status or prevent the workflow from replacing an earlier status.
+
+Automatic approval remains pending [issue #58](https://github.com/alvarorg14/local-pvc-exporter/issues/58). GitHub stores commit statuses by head SHA, and the final PR read and status write are separate API calls. The PR can change between them or after the write. A future approver must run the trusted classifier against fresh API data, require `AUTO_APPROVABLE` and the required checks for that revision, revalidate the open PR, head, base, and Renovate intent immediately before submitting a review, and pin the review to the evaluated head SHA. A successful status or a historical classification cannot authorize an approval.
+
 ### Blocked updates and pausing auto-merge
 
 1. Open the PR checks and the [Dependency Dashboard](https://github.com/alvarorg14/local-pvc-exporter/issues?q=is%3Aissue+%22Dependency+Dashboard%22) to distinguish a failed check, a held update, a missing review, or a stale branch. Check the [Mend job log](https://developer.mend.io/github/alvarorg14/local-pvc-exporter) for config and extraction errors.
-2. Use the PR's rebase/retry checkbox for stale or conflicted branches. Rerun a failed job when its failure was transient. For a required check failure, diagnose the current head and fix the cause before approval. If the update is incompatible or needs coordinated source or workflow changes, disable auto-merge on the Renovate PR and prepare or review a maintainer PR. Require all checks and approval, then use squash merge.
+2. Open the **Renovate Policy** run linked from a failed or pending status. Check the logged reason and compare the recorded head and base SHAs with the live PR. Use the rebase/retry checkbox for stale or conflicted branches and rerun the policy after transient failures. For an incompatible update or one needing coordinated source or workflow changes, disable auto-merge on the Renovate PR and review it manually or prepare a maintainer PR. Require all checks and approval, then use squash merge.
 3. For an immediate repository-wide pause, disable **Allow auto-merge** under **Settings → General → Pull Requests** and verify queued merges are canceled. To pause only Renovate, submit a reviewed config change with a final package rule containing `"matchPackageNames": ["*"]` and `"automerge": false`, and cancel already queued Renovate merges.
 4. To resume, remove the pause rule through a reviewed PR or restore the repository setting, as applicable. Run the pinned Renovate config validator and check the Dashboard and the next eligible PR.
 
@@ -57,9 +73,9 @@ The default-branch ruleset requires these ten statuses from GitHub Actions:
 | `container-scan` | Trivy reports for both production images, with gates for scanner errors and fixable HIGH and CRITICAL findings. |
 | `workflow-lint` | actionlint, ShellCheck, release planner fixtures, trusted dependency-policy tests, and strict Renovate config validation. |
 | `govulncheck` | Reachable Go vulnerabilities and scanner errors. |
-| `Renovate merge eligibility` | Evaluates the current head and whether it is eligible for Renovate auto-merge or for manual review. Out-of-policy Renovate PRs with auto-merge enabled fail this check. |
+| `Renovate merge eligibility` | Reports the [Renovate policy outcome](#renovate-policy-outcomes) on the evaluated head SHA. |
 
-The release workflow calls all seven CI jobs and `govulncheck` again for the exact release SHA. The two PR-only policies are enforced when changes merge into `main`. Bundle preparation and publication verification must also pass before finalization. On a scan failure inspect the [security reports](SECURITY.md#ci-and-release-security). For a scope rejection inspect **Renovate Policy**. A stale event cannot clear the current head's policy check.
+The release workflow calls all seven CI jobs and `govulncheck` again for the exact release SHA. The two PR-only policies are enforced when changes merge into `main`. Bundle preparation and publication verification must also pass before finalization. On a scan failure inspect the [security reports](SECURITY.md#ci-and-release-security).
 
 ### Reproduce validation locally
 
