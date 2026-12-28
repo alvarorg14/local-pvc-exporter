@@ -1,0 +1,25 @@
+# Adapt the namespaces, discovery labels and scrape job to your installation.
+metricPrefix: local_pvc
+unit: bytes
+
+serviceMonitor:
+  enabled: true
+  honorLabels: true
+  interval: 30s
+  scrapeTimeout: 10s
+  labels:
+    release: kube-prometheus-stack
+
+dashboards:
+  enabled: true
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+
+prometheusRule:
+  enabled: true
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+  targetSelector:
+    job: local-pvc-exporter

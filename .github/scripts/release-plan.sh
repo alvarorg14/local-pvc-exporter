@@ -14,7 +14,7 @@ eligible_paths() {
         cmd/*.go|internal/*.go|go.mod|go.sum|Dockerfile|Dockerfile.goreleaser|.goreleaser.yaml|\
         charts/local-pvc-exporter/Chart.yaml|charts/local-pvc-exporter/values.yaml|\
         charts/local-pvc-exporter/values.schema.json|charts/local-pvc-exporter/templates/*|\
-        charts/local-pvc-exporter/charts/*|charts/local-pvc-exporter/Chart.lock|\
+        charts/local-pvc-exporter/charts/*|charts/local-pvc-exporter/dashboards/*|charts/local-pvc-exporter/Chart.lock|\
         charts/local-pvc-exporter/.helmignore)
           printf '%s\n' "$path"
           ;;

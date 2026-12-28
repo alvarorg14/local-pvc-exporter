@@ -1,0 +1,40 @@
+{{- $config := .Values.dashboards | default dict -}}
+{{- if $config.enabled -}}
+{{- range $file := list "persistent-volumes" "backing-filesystems" "exporter-health" -}}
+{{- $path := printf "dashboards/%s.json" $file -}}
+{{- $dashboard := $.Files.Get $path | mustFromJson -}}
+{{- $defaults := dict "metric_prefix" $.Values.metricPrefix "pvc_namespace_label" $config.pvcNamespaceLabel "node_label" $config.nodeLabel -}}
+{{- range $variable := $dashboard.templating.list -}}
+  {{- if hasKey $defaults $variable.name -}}
+    {{- $value := get $defaults $variable.name -}}
+    {{- $_ := set $variable "current" (dict "text" $value "value" $value) -}}
+    {{- if eq $variable.type "textbox" -}}
+      {{- $_ := set $variable "query" $value -}}
+    {{- end -}}
+  {{- else if eq $variable.name "storage_unit" -}}
+    {{- $units := dict "bytes" "1" "kib" "1024" "mib" "1048576" "gib" "1073741824" -}}
+    {{- $_ := set $variable "current" (dict "text" $.Values.unit "value" (get $units $.Values.unit)) -}}
+  {{- else if and (eq $variable.name "datasource") $config.datasourceUid -}}
+    {{- $_ := set $variable "current" (dict "text" $config.datasourceUid "value" $config.datasourceUid) -}}
+  {{- end -}}
+  {{- range $option := $variable.options -}}
+    {{- $_ := set $option "selected" (eq $option.value $variable.current.value) -}}
+  {{- end -}}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-%s" (include "local-pvc-exporter.fullname" $ | trunc (int (sub 62 (len $file))) | trimSuffix "-") $file }}
+  namespace: {{ default $.Release.Namespace $config.namespace | quote }}
+  labels:
+    {{- include "local-pvc-exporter.monitoringLabels" (dict "root" $ "labels" $config.labels) | nindent 4 }}
+  {{- with $config.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  {{ $file }}.json: |-
+    {{- mustToJson $dashboard | nindent 4 }}
+{{- end -}}
+{{- end -}}

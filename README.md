@@ -366,15 +366,17 @@ podSecurityContext:
     type: RuntimeDefault
 ```
 
-## 📈 Dashboard
+## Grafana dashboards and Prometheus alerts
 
-<div align="center">
+- [Persistent Volumes](charts/local-pvc-exporter/dashboards/persistent-volumes.json) shows PVC sizes, measured usage and growth, and shared filesystem space.
+- [Backing Filesystems](charts/local-pvc-exporter/dashboards/backing-filesystems.json) shows actual available space and inode pressure, including filesystems nearing exhaustion while their PVCs are within declared capacity.
+- [Exporter Health](charts/local-pvc-exporter/dashboards/exporter-health.json) shows reachability, collection failures, and measurement freshness.
 
-![Grafana dashboard showing per-PVC storage metrics](assets/grafana-dashboard.png)
+Import the dashboards into Grafana or enable `dashboards.enabled` to deploy ConfigMaps for a Grafana dashboard sidecar. Enable `prometheusRule.enabled` with an explicit target selector for Prometheus Operator, or render standard rule files for standalone Prometheus. [Monitoring guide](docs/monitoring.md)
 
-*Per-PVC usage, capacity, and scrape health panels powered by `local_pvc_*` metrics.*
+![Shipped Grafana dashboard showing backing filesystem space and inode pressure](assets/grafana-backing-filesystems.png)
 
-</div>
+Grafana 13.4.1 with Prometheus 3.17.0 and synthetic monitoring data. [Persistent Volumes capture](assets/grafana-dashboard.png) · [Exporter Health capture](assets/grafana-exporter-health.png)
 
 ## 💻 Local Development
 

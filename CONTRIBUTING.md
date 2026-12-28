@@ -62,6 +62,16 @@ If the run fails, open the diagnostic directory printed in the terminal. Set `IN
 
 Render and test the chart without a cluster using `go test -tags=integration -run 'TestChart|TestCollectorDurationRendering' ./tests/integration`. After changing chart values or documentation, run `helm-docs --chart-search-root charts` with helm-docs v1.14.2. Review the generated chart README together with its template.
 
+### Monitoring assets
+
+Run `make test-monitoring` with the Go version from `go.mod` and the [pinned Helm and promtool versions](.github/scripts/install-tools.sh). To install the tools in a local directory, run `bash .github/scripts/install-tools.sh ./bin helm promtool` and add `./bin` to your PATH. The tests render and package the chart, validate dashboard queries against Prometheus, and run syntax and behavior tests on the rendered rule groups.
+
+Edit the canonical dashboard JSON under [the chart's dashboards directory](charts/local-pvc-exporter/dashboards), and preserve the dashboard UIDs and existing panel IDs when making revisions. Test query changes with representative multi-cluster data, missing mappings, shared filesystems, custom prefix and units, and conflicting labels. Verify table rendering, interpolated variables, and units in a real Grafana instance before updating screenshots. Record the Grafana and Prometheus versions used.
+
+Edit alert expressions in [the PrometheusRule template](charts/local-pvc-exporter/templates/prometheusrule.yaml) and update the [monitoring guide](docs/monitoring.md) when alert behavior or defaults change. Use synthetic observation timestamps independent of scrape timestamps in `promtool` scenarios. Check threshold boundaries, target scoping, retained measurements, and alert resolution when changing rule logic.
+
+The initial browser smoke test provisioned the three dashboard files in Grafana 13.4.1 with a Prometheus 3.17.0 datasource. The synthetic scrape targets included shared filesystems, the same storage identifiers in different clusters, a target with no cluster label, and a custom prefix and MiB series with label conflicts. The README captures came from that environment.
+
 ### Coverage baseline
 
 The coverage milestone measured these results with Go 1.27.5 and the race detector, comparing `ca435d7` with PR #47. Use the latest CI coverage artifact for current results.

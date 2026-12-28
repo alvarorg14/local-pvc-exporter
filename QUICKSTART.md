@@ -103,6 +103,19 @@ local_pvc_filesystem_available_ratio < 0.10
 local_pvc_volume_filesystem_scrape_success == 0
 ```
 
+## Add dashboards and alerts (optional)
+
+Start with the [monitoring values example](docs/monitoring-values.yaml) from the release you install. Enable the ServiceMonitor and set `honorLabels: true` if you use Prometheus Operator. Set `prometheusRule.targetSelector.job` to the job shown in Prometheus **Targets**. Match the Prometheus Operator's ServiceMonitor and rule selectors with the respective resource labels and namespaces.
+
+Enable `dashboards.enabled` if your Grafana dashboard sidecar watches the dashboard ConfigMap namespace and discovery label. Enable `prometheusRule.enabled` to deploy the alerts. The two options work independently of the ServiceMonitor. Apply your existing values along with your monitoring values.
+
+```bash
+helm upgrade local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
+  --version X.Y.Z --namespace monitoring -f monitoring-values.yaml
+```
+
+You can also import the three JSON dashboards from the release manually and select your Prometheus datasource, exporter job, prefix, and unit in Grafana. For manual import, standalone Prometheus rules, and label conflict settings, see the [monitoring guide](docs/monitoring.md).
+
 ## Common Tweaks
 
 Change the output unit or scrape interval on the existing release:

@@ -65,3 +65,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{ $key }}: {{ if hasKey $.values $key }}{{ get $.values $key }}{{ else }}{{ $fallback }}{{ end }}
 {{- end -}}
 {{- end -}}
+
+{{- define "local-pvc-exporter.monitoringLabels" -}}
+{{- $standard := include "local-pvc-exporter.labels" .root | fromYaml -}}
+{{- toYaml (merge $standard (.labels | default dict)) -}}
+{{- end -}}

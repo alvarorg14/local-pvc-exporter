@@ -41,6 +41,7 @@ This document provides context and guidelines for AI coding assistants working o
 - `listenAddress` sets the numeric container port. The Service and health probes use `http-metrics`. The ServiceMonitor references the named Service port. The NetworkPolicy uses the container port.
 - Schema validates discovery lists, probe timings, and optional deployment features. The DaemonSet quotes generated filter arguments and rejects `extraArgs` overrides of manifest-coupled settings.
 - Default security uses root with `CAP_DAC_READ_SEARCH`, a read-only host mount, and a distroless image. Recursive read-only settings are opt-in. The optional ingress policy leaves egress outside its scope.
+- The canonical Grafana dashboards live in `charts/local-pvc-exporter/dashboards/`. Optional sidecar ConfigMaps read those same JSON files. The optional `templates/prometheusrule.yaml` is the canonical source of alert expressions. Rules require an explicit job selector and use exporter observation timestamps for freshness.
 
 ## Data Flow
 
@@ -114,6 +115,7 @@ Use `make` targets as the canonical development commands:
 make help      # List all targets
 make test             # go test -race ./...
 make test-integration # Run the PVC lifecycle suite in a disposable Kind cluster
+make test-monitoring   # Validate packaged dashboards, PromQL, and rendered alert rules
 make cover            # go test -race -coverprofile=coverage.out ./...
 make build     # go build -o bin/local-pvc-exporter ./cmd/local-pvc-exporter
 make run       # Run locally with NODE_NAME from kubectl
@@ -141,6 +143,7 @@ make helm-lint # helm lint + helm template
 - `internal/config` parses test arguments with an isolated flag set and controls environment variables using `t.Setenv`. Distinguish unset values from explicitly empty values, and exercise flags overriding invalid environment values.
 - `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions. The suite checks node placement, shared filesystem deduplication, and a distinct test-owned tmpfs on the worker. It upgrades and clears discovery filters and verifies both probe endpoints, direct metrics, and Service metrics on custom container and Service ports. It upgrades to a restricted mount with strict hostPath discovery and renames a test-owned volume directory to verify failure, cache retention, and recovery.
 - The integration package also renders and checks Helm configuration. See the [standalone Helm tests and documentation workflow](CONTRIBUTING.md#testing).
+- Use the pinned Helm and promtool from `.github/scripts/install-tools.sh` for `make test-monitoring`. Test query joins with distinct cluster, target, node, and PVC identities. Check alert boundaries, retained measurements, zero timestamps, and recovery using observation timestamps independent of sample timestamps. Validate dashboard presentation in Grafana after query and layout changes. See [monitoring asset conventions](CONTRIBUTING.md#monitoring-assets).
 - Run `make test-integration` with Go, Bash, Docker, Kind, kubectl, and Helm. Use the CI tool pins and the image in `tests/integration/kind-config.yaml`. On failure, review the exported logs, events, and resource descriptions before rerunning. See [CONTRIBUTING.md](CONTRIBUTING.md) for diagnostic paths.
 
 ## CI & Release

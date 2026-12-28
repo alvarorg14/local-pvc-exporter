@@ -1,0 +1,2667 @@
+{
+  "uid": "local-pvc-exporter-health",
+  "title": "Local PVC Exporter / Exporter Health",
+  "description": "Target reachability, background collection, and measurement freshness.",
+  "tags": [
+    "local-pvc-exporter",
+    "kubernetes",
+    "storage",
+    "prometheus"
+  ],
+  "schemaVersion": 41,
+  "editable": true,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "timepicker": {
+    "refresh_intervals": [
+      "30s",
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "refresh": 1
+      },
+      {
+        "name": "metric_prefix",
+        "label": "Metric prefix",
+        "type": "textbox",
+        "query": "local_pvc",
+        "current": {
+          "text": "local_pvc",
+          "value": "local_pvc"
+        }
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(${metric_prefix:raw}_scrape_interval_seconds, cluster)",
+          "refId": "cluster-variable"
+        },
+        "definition": "label_values(${metric_prefix:raw}_scrape_interval_seconds, cluster)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "job",
+        "label": "Scrape job",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(${metric_prefix:raw}_scrape_interval_seconds{cluster=~\"${cluster}\"}, job)",
+          "refId": "job-variable"
+        },
+        "definition": "label_values(${metric_prefix:raw}_scrape_interval_seconds{cluster=~\"${cluster}\"}, job)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "name": "instance",
+        "label": "Exporter instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(up{cluster=~\"${cluster}\",job=~\"${job}\"}, instance)",
+          "refId": "instance-variable"
+        },
+        "definition": "label_values(up{cluster=~\"${cluster}\",job=~\"${job}\"}, instance)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "pvc_namespace_label",
+        "label": "PVC namespace label",
+        "type": "custom",
+        "query": "namespace, exported_namespace",
+        "current": {
+          "text": "namespace",
+          "value": "namespace"
+        },
+        "options": [
+          {
+            "text": "namespace",
+            "value": "namespace",
+            "selected": true
+          },
+          {
+            "text": "exported_namespace",
+            "value": "exported_namespace",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "node_label",
+        "label": "Storage node label",
+        "type": "custom",
+        "query": "node, exported_node",
+        "current": {
+          "text": "node",
+          "value": "node"
+        },
+        "options": [
+          {
+            "text": "node",
+            "value": "node",
+            "selected": true
+          },
+          {
+            "text": "exported_node",
+            "value": "exported_node",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "node",
+        "label": "Storage node",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}, ${node_label:raw})",
+          "refId": "node-variable"
+        },
+        "definition": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}, ${node_label:raw})",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Reachable targets",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(up{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} == bool 1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable"
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Unreachable targets",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(up{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} == bool 0)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Successful discovery targets",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum((${metric_prefix:raw}_discovery_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} and (${metric_prefix:raw}_last_scrape_attempt_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} > 0)))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable"
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Complete collection targets",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Latest cycle succeeded for discovery, directory walks, and filesystem observations.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum((${metric_prefix:raw}_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} and (${metric_prefix:raw}_last_scrape_attempt_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} > 0)))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable"
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Errors in selected range",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(${metric_prefix:raw}_scrape_errors_total{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}[${__range}]))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Known monitored PVCs",
+      "gridPos": {
+        "x": 6,
+        "y": 4,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(${metric_prefix:raw}_scrape_volumes{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} and (${metric_prefix:raw}_last_scrape_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} > 0))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable"
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Failed directory measurements",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"} == bool 0)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Failed PVC filesystem probes",
+      "gridPos": {
+        "x": 18,
+        "y": 4,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(${metric_prefix:raw}_volume_filesystem_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"} == bool 0)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "Exporter targets",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Exporter instance inventory",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 11
+      },
+      "description": "HTTP reachability comes from Prometheus. Collection health comes from the exporter snapshot.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_join((min by (cluster, job, instance) (up{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"})) + 0, \"monitoring_key\", \"\\x1f\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"HTTP scrape\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "label_replace(label_join(((${metric_prefix:raw}_discovery_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} and (${metric_prefix:raw}_last_scrape_attempt_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} > 0))) + 0, \"monitoring_key\", \"\\x1f\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Discovery\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "label_replace(label_join(((${metric_prefix:raw}_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} and (${metric_prefix:raw}_last_scrape_attempt_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} > 0))) + 0, \"monitoring_key\", \"\\x1f\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Complete collection\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "D",
+          "expr": "label_replace(label_join((${metric_prefix:raw}_scrape_duration_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}) + 0, \"monitoring_key\", \"\\x1f\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Collection duration\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "E",
+          "expr": "label_replace(label_join((${metric_prefix:raw}_scrape_interval_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}) + 0, \"monitoring_key\", \"\\x1f\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Collection interval\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "F",
+          "expr": "label_replace(label_join(((${metric_prefix:raw}_scrape_volumes{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} and (${metric_prefix:raw}_last_scrape_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} > 0))) + 0, \"monitoring_key\", \"\\x1f\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Known PVCs\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "G",
+          "expr": "label_replace(label_join(((time() - (${metric_prefix:raw}_last_scrape_attempt_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} > 0)) or ((${metric_prefix:raw}_last_scrape_attempt_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} == 0) - 1)) + 0, \"monitoring_key\", \"\\x1f\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Last completed attempt\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "H",
+          "expr": "label_replace(label_join(((time() - (${metric_prefix:raw}_last_scrape_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} > 0)) or ((${metric_prefix:raw}_last_scrape_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} == 0) - 1)) + 0, \"monitoring_key\", \"\\x1f\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Last successful discovery\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "I",
+          "expr": "label_replace(label_join((increase(${metric_prefix:raw}_scrape_errors_total{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}[${__range}])) + 0, \"monitoring_key\", \"\\x1f\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Errors in range\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "monitoring_column",
+            "keepLabels": [
+              "cluster",
+              "job",
+              "instance",
+              "monitoring_key",
+              "monitoring_column"
+            ]
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "exclude": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "cluster",
+                "job",
+                "instance",
+                "HTTP scrape",
+                "Discovery",
+                "Complete collection",
+                "Collection duration",
+                "Collection interval",
+                "Known PVCs",
+                "Last completed attempt",
+                "Last successful discovery",
+                "Errors in range"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "cluster": "Cluster",
+              "job": "Job",
+              "instance": "Instance"
+            },
+            "indexByName": {
+              "cluster": 0,
+              "job": 1,
+              "instance": 2,
+              "HTTP scrape": 3,
+              "Discovery": 4,
+              "Complete collection": 5,
+              "Collection duration": 6,
+              "Collection interval": 7,
+              "Known PVCs": 8,
+              "Last completed attempt": 9,
+              "Last successful discovery": 10,
+              "Errors in range": 11
+            },
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Unavailable",
+                  "color": "#9FA7B3"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HTTP scrape"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Unreachable",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "Reachable",
+                        "color": "green"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Discovery"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Failed",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "Succeeded",
+                        "color": "green"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Complete collection"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Failed",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "Succeeded",
+                        "color": "green"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Collection duration"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Collection interval"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Known PVCs"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last completed attempt"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "text": "Never"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last successful discovery"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "text": "Never"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Errors in range"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Last completed attempt",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "Background collection performance and errors",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Latest collection duration",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Elapsed time of the last completed background cycle.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "${metric_prefix:raw}_scrape_duration_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{cluster}} {{job}}/{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Configured collection interval",
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Exporter collection interval, independent of the Prometheus scrape interval.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "${metric_prefix:raw}_scrape_interval_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{cluster}} {{job}}/{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Collection duration relative to interval",
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Values above 100% identify collections longer than the configured interval. Cycles run serially.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * ${metric_prefix:raw}_scrape_duration_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"} / ${metric_prefix:raw}_scrape_interval_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{cluster}} {{job}}/{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Error rate",
+      "gridPos": {
+        "x": 12,
+        "y": 29,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Collection errors per second, accounting for process restarts.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(${metric_prefix:raw}_scrape_errors_total{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}[${__rate_interval}])",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{cluster}} {{job}}/{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Directory measurement duration",
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Shows the 10 slowest PVC measurements at the end of the selected range.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_replace((${metric_prefix:raw}_volume_scrape_duration_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}) and topk(10, ${metric_prefix:raw}_volume_scrape_duration_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"} @ end()), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{pvc_namespace}}/{{persistentvolumeclaim}} · {{storage_node}} · {{cluster}} {{job}}/{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "table",
+      "title": "Slowest PVC measurements",
+      "gridPos": {
+        "x": 12,
+        "y": 37,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_join((label_replace(label_replace(topk(10, ${metric_prefix:raw}_volume_scrape_duration_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Duration\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "monitoring_column",
+            "keepLabels": [
+              "pvc_namespace",
+              "persistentvolumeclaim",
+              "storage_node",
+              "persistentvolume",
+              "storageclass",
+              "volume_type",
+              "cluster",
+              "job",
+              "instance",
+              "monitoring_key",
+              "monitoring_column"
+            ]
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "exclude": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "pvc_namespace",
+                "persistentvolumeclaim",
+                "storage_node",
+                "persistentvolume",
+                "storageclass",
+                "volume_type",
+                "cluster",
+                "job",
+                "instance",
+                "Duration"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "pvc_namespace": "Namespace",
+              "persistentvolumeclaim": "PVC",
+              "storage_node": "Node",
+              "persistentvolume": "PV",
+              "storageclass": "StorageClass",
+              "volume_type": "Volume type",
+              "cluster": "Cluster",
+              "job": "Job",
+              "instance": "Instance"
+            },
+            "indexByName": {
+              "pvc_namespace": 0,
+              "persistentvolumeclaim": 1,
+              "storage_node": 2,
+              "persistentvolume": 3,
+              "storageclass": 4,
+              "volume_type": 5,
+              "cluster": 6,
+              "job": 7,
+              "instance": 8,
+              "Duration": 9
+            },
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Unavailable",
+                  "color": "#9FA7B3"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Duration"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Duration",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "PVC observation health and freshness",
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "PVC observation status and age",
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 24,
+        "h": 12
+      },
+      "description": "An unsuccessful latest attempt can coexist with a retained sample. Never indicates no qualifying observation yet.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_join((label_replace(label_replace(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Directory status\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "label_replace(label_join(((time() - (label_replace(label_replace(${metric_prefix:raw}_volume_last_success_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\") > 0)) or ((label_replace(label_replace(${metric_prefix:raw}_volume_last_success_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\") == 0) - 1)) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Last successful directory walk\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "label_replace(label_join((label_replace(label_replace((({__name__=~\"${metric_prefix:raw}_used_(bytes|kib|mib|gib)\",cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"} * 0 + 1) or (${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"} * 0)), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Directory sample\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "D",
+          "expr": "label_replace(label_join((label_replace(label_replace(${metric_prefix:raw}_volume_filesystem_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Filesystem probe status\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "E",
+          "expr": "label_replace(label_join(((time() - (label_replace(label_replace(${metric_prefix:raw}_volume_filesystem_last_success_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\") > 0)) or ((label_replace(label_replace(${metric_prefix:raw}_volume_filesystem_last_success_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\") == 0) - 1)) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Last successful PVC probe\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "F",
+          "expr": "label_replace(label_join((label_replace(label_replace(((max without (filesystem_id) (${metric_prefix:raw}_volume_filesystem_info{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}) * 0 + 1) or (${metric_prefix:raw}_volume_filesystem_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"} * 0)), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"PVC mapping\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "monitoring_column",
+            "keepLabels": [
+              "pvc_namespace",
+              "persistentvolumeclaim",
+              "storage_node",
+              "persistentvolume",
+              "storageclass",
+              "volume_type",
+              "cluster",
+              "job",
+              "instance",
+              "monitoring_key",
+              "monitoring_column"
+            ]
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "exclude": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "pvc_namespace",
+                "persistentvolumeclaim",
+                "storage_node",
+                "Directory status",
+                "Directory sample",
+                "Last successful directory walk",
+                "Filesystem probe status",
+                "PVC mapping",
+                "persistentvolume",
+                "storageclass",
+                "volume_type",
+                "cluster",
+                "job",
+                "instance",
+                "Last successful PVC probe"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "pvc_namespace": "Namespace",
+              "persistentvolumeclaim": "PVC",
+              "storage_node": "Node",
+              "persistentvolume": "PV",
+              "storageclass": "StorageClass",
+              "volume_type": "Volume type",
+              "cluster": "Cluster",
+              "job": "Job",
+              "instance": "Instance"
+            },
+            "indexByName": {
+              "pvc_namespace": 0,
+              "persistentvolumeclaim": 1,
+              "storage_node": 2,
+              "Directory status": 3,
+              "Directory sample": 4,
+              "Last successful directory walk": 5,
+              "Filesystem probe status": 6,
+              "PVC mapping": 7,
+              "persistentvolume": 8,
+              "storageclass": 9,
+              "volume_type": 10,
+              "cluster": 11,
+              "job": 12,
+              "instance": 13,
+              "Last successful PVC probe": 14
+            },
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Unavailable",
+                  "color": "#9FA7B3"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Directory status"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Failed",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "Succeeded",
+                        "color": "green"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last successful directory walk"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "text": "Never"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Directory sample"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Unavailable",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "Available",
+                        "color": "green"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Filesystem probe status"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Failed",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "Succeeded",
+                        "color": "green"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last successful PVC probe"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "text": "Never"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PVC mapping"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Unavailable",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "Available",
+                        "color": "green"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 107
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PVC"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Node"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PV"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "StorageClass"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 128
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volume type"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 121
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cluster"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Job"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Instance"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Directory status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 156
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last successful directory walk"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 196
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Directory sample"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 156
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Filesystem probe status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 196
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last successful PVC probe"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 196
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PVC mapping"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 121
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Last successful directory walk",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "Filesystem observation health and freshness",
+      "gridPos": {
+        "x": 0,
+        "y": 58,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 21,
+      "type": "table",
+      "title": "Backing filesystem observation status and age",
+      "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 24,
+        "h": 10
+      },
+      "description": "Status and age describe the deduplicated observation for each backing filesystem.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_join((label_replace(${metric_prefix:raw}_filesystem_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"storage_node\", \"filesystem_id\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Filesystem observation status\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "label_replace(label_join(((time() - (label_replace(${metric_prefix:raw}_filesystem_last_success_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\") > 0)) or ((label_replace(${metric_prefix:raw}_filesystem_last_success_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\") == 0) - 1)) + 0, \"monitoring_key\", \"\\x1f\", \"storage_node\", \"filesystem_id\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Last successful filesystem probe\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "label_replace(label_join((label_replace((({__name__=~\"${metric_prefix:raw}_filesystem_capacity_(bytes|kib|mib|gib)\",cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"} * 0 + 1) or (${metric_prefix:raw}_filesystem_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"} * 0)), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"storage_node\", \"filesystem_id\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Capacity sample\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "monitoring_column",
+            "keepLabels": [
+              "storage_node",
+              "filesystem_id",
+              "cluster",
+              "job",
+              "instance",
+              "monitoring_key",
+              "monitoring_column"
+            ]
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "exclude": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "storage_node",
+                "filesystem_id",
+                "Filesystem observation status",
+                "Capacity sample",
+                "Last successful filesystem probe",
+                "cluster",
+                "job",
+                "instance"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "storage_node": "Node",
+              "filesystem_id": "Filesystem ID",
+              "cluster": "Cluster",
+              "job": "Job",
+              "instance": "Instance"
+            },
+            "indexByName": {
+              "storage_node": 0,
+              "filesystem_id": 1,
+              "Filesystem observation status": 2,
+              "Capacity sample": 3,
+              "Last successful filesystem probe": 4,
+              "cluster": 5,
+              "job": 6,
+              "instance": 7
+            },
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Unavailable",
+                  "color": "#9FA7B3"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Filesystem observation status"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Failed",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "Succeeded",
+                        "color": "green"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last successful filesystem probe"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "text": "Never"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Capacity sample"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Unavailable",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "Available",
+                        "color": "green"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Node"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Filesystem ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 135
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cluster"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Job"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Instance"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Filesystem observation status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 196
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last successful filesystem probe"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 196
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Capacity sample"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 149
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Last successful filesystem probe",
+            "desc": true
+          }
+        ]
+      }
+    }
+  ]
+}

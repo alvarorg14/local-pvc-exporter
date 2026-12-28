@@ -170,3 +170,120 @@ rbac:
 extraArgs: []
 # -- Extra environment variables for the exporter container. Explicit arguments take precedence
 extraEnv: []
+
+dashboards:
+  # -- Deploy the three Grafana dashboard ConfigMaps for a dashboard sidecar
+  enabled: false
+  # -- Namespace watched by the Grafana sidecar. Empty uses the release namespace
+  namespace: ""
+  # -- Labels used by the Grafana dashboard sidecar
+  labels:
+    # -- Default dashboard sidecar discovery label
+    grafana_dashboard: "1"
+  # -- Annotations to add to each dashboard ConfigMap
+  annotations: {}
+  # -- Default Prometheus datasource UID in Grafana. Empty lets Grafana select a datasource
+  datasourceUid: ""
+  # -- Ingested PVC namespace label (namespace or exported_namespace)
+  pvcNamespaceLabel: namespace
+  # -- Ingested storage node label (node or exported_node)
+  nodeLabel: node
+
+prometheusRule:
+  # -- Deploy Prometheus alert rules as an Operator PrometheusRule
+  enabled: false
+  # -- Namespace watched by Prometheus. Empty uses the release namespace
+  namespace: ""
+  # -- Metadata labels used by the Prometheus Operator rule selector
+  labels: {}
+  # -- Exact target matchers shared by up and exporter series. An explicit job is required when enabled
+  targetSelector: {}
+  # -- Routing labels added to each alert. Severity, target and storage identity labels are reserved
+  additionalAlertLabels: {}
+  # -- Ingested PVC namespace label used in annotations (namespace or exported_namespace)
+  pvcNamespaceLabel: namespace
+  # -- Ingested storage node label used in annotations (node or exported_node)
+  nodeLabel: node
+  # -- Maximum observation age for pressure rules and threshold for stale observations, in seconds
+  freshnessThresholdSeconds: 1800
+  # -- Maximum age of the latest completed background cycle, in seconds
+  collectionStaleAfterSeconds: 1800
+  rules:
+    pvcUsage:
+      # -- Alert on PVC declared capacity usage
+      enabled: true
+      # -- Usage ratio at the warning boundary (0 to 1)
+      warningThreshold: 0.80
+      # -- Usage ratio at the critical boundary (0 to 1)
+      criticalThreshold: 0.95
+      # -- Time the warning condition must persist
+      warningFor: 15m
+      # -- Time the critical condition must persist
+      criticalFor: 5m
+    filesystemAvailable:
+      # -- Alert on backing filesystem available space
+      enabled: true
+      # -- Remaining ratio at the warning boundary (0 to 1)
+      warningThreshold: 0.15
+      # -- Remaining ratio at the critical boundary (0 to 1)
+      criticalThreshold: 0.05
+      # -- Time the warning condition must persist
+      warningFor: 15m
+      # -- Time the critical condition must persist
+      criticalFor: 5m
+    filesystemInodes:
+      # -- Alert on backing filesystem inode usage
+      enabled: true
+      # -- Usage ratio at the warning boundary (0 to 1)
+      warningThreshold: 0.90
+      # -- Usage ratio at the critical boundary (0 to 1)
+      criticalThreshold: 0.95
+      # -- Time the warning condition must persist
+      warningFor: 15m
+      # -- Time the critical condition must persist
+      criticalFor: 5m
+    exporterDown:
+      # -- Alert on unreachable exporter targets
+      enabled: true
+      # -- Time the condition must persist
+      for: 5m
+    noTargets:
+      # -- Alert on the entire exporter target scope being absent
+      enabled: false
+      # -- Time the condition must persist
+      for: 10m
+    discoveryFailed:
+      # -- Alert on failed discovery after a completed attempt
+      enabled: true
+      # -- Time the condition must persist
+      for: 10m
+    collectionStale:
+      # -- Alert on stalled background collection
+      enabled: true
+      # -- Time the condition must persist
+      for: 5m
+    volumeMeasurementFailed:
+      # -- Alert on failed PVC directory measurements
+      enabled: true
+      # -- Time the condition must persist
+      for: 15m
+    volumeFilesystemObservationFailed:
+      # -- Alert on failed per-PVC filesystem observations
+      enabled: true
+      # -- Time the condition must persist
+      for: 15m
+    volumeMeasurementStale:
+      # -- Alert on stale PVC directory measurements
+      enabled: true
+      # -- Time the condition must persist
+      for: 5m
+    volumeFilesystemObservationStale:
+      # -- Alert on stale per-PVC filesystem observations
+      enabled: true
+      # -- Time the condition must persist
+      for: 5m
+    filesystemObservationStale:
+      # -- Alert on stale backing filesystem observations
+      enabled: true
+      # -- Time the condition must persist
+      for: 5m

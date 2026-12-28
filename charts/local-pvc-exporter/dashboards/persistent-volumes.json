@@ -1,0 +1,2434 @@
+{
+  "uid": "local-pvc-volumes",
+  "title": "Local PVC Exporter / Persistent Volumes",
+  "description": "Directory usage, declared capacity, and shared filesystem pressure for selected PVCs.",
+  "tags": [
+    "local-pvc-exporter",
+    "kubernetes",
+    "storage",
+    "prometheus"
+  ],
+  "schemaVersion": 41,
+  "editable": true,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "timepicker": {
+    "refresh_intervals": [
+      "30s",
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "refresh": 1
+      },
+      {
+        "name": "metric_prefix",
+        "label": "Metric prefix",
+        "type": "textbox",
+        "query": "local_pvc",
+        "current": {
+          "text": "local_pvc",
+          "value": "local_pvc"
+        }
+      },
+      {
+        "name": "storage_unit",
+        "label": "Exporter unit",
+        "type": "custom",
+        "query": "bytes : 1, kib : 1024, mib : 1048576, gib : 1073741824",
+        "current": {
+          "text": "bytes",
+          "value": "1"
+        },
+        "options": [
+          {
+            "text": "bytes",
+            "value": "1",
+            "selected": true
+          },
+          {
+            "text": "kib",
+            "value": "1024",
+            "selected": false
+          },
+          {
+            "text": "mib",
+            "value": "1048576",
+            "selected": false
+          },
+          {
+            "text": "gib",
+            "value": "1073741824",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "cluster",
+        "label": "Cluster",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(${metric_prefix:raw}_scrape_interval_seconds, cluster)",
+          "refId": "cluster-variable"
+        },
+        "definition": "label_values(${metric_prefix:raw}_scrape_interval_seconds, cluster)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "job",
+        "label": "Scrape job",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(${metric_prefix:raw}_scrape_interval_seconds{cluster=~\"${cluster}\"}, job)",
+          "refId": "job-variable"
+        },
+        "definition": "label_values(${metric_prefix:raw}_scrape_interval_seconds{cluster=~\"${cluster}\"}, job)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "name": "instance",
+        "label": "Exporter instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(up{cluster=~\"${cluster}\",job=~\"${job}\"}, instance)",
+          "refId": "instance-variable"
+        },
+        "definition": "label_values(up{cluster=~\"${cluster}\",job=~\"${job}\"}, instance)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "pvc_namespace_label",
+        "label": "PVC namespace label",
+        "type": "custom",
+        "query": "namespace, exported_namespace",
+        "current": {
+          "text": "namespace",
+          "value": "namespace"
+        },
+        "options": [
+          {
+            "text": "namespace",
+            "value": "namespace",
+            "selected": true
+          },
+          {
+            "text": "exported_namespace",
+            "value": "exported_namespace",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "node_label",
+        "label": "Storage node label",
+        "type": "custom",
+        "query": "node, exported_node",
+        "current": {
+          "text": "node",
+          "value": "node"
+        },
+        "options": [
+          {
+            "text": "node",
+            "value": "node",
+            "selected": true
+          },
+          {
+            "text": "exported_node",
+            "value": "exported_node",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "node",
+        "label": "Storage node",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}, ${node_label:raw})",
+          "refId": "node-variable"
+        },
+        "definition": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\"}, ${node_label:raw})",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "namespace",
+        "label": "PVC namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, ${pvc_namespace_label:raw})",
+          "refId": "namespace-variable"
+        },
+        "definition": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}, ${pvc_namespace_label:raw})",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "storageclass",
+        "label": "StorageClass",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\"}, storageclass)",
+          "refId": "storageclass-variable"
+        },
+        "definition": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\"}, storageclass)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "volume_type",
+        "label": "Volume type",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\"}, volume_type)",
+          "refId": "volume_type-variable"
+        },
+        "definition": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\"}, volume_type)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "persistentvolumeclaim",
+        "label": "PVC",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\"}, persistentvolumeclaim)",
+          "refId": "persistentvolumeclaim-variable"
+        },
+        "definition": "label_values(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\"}, persistentvolumeclaim)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Known PVCs",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "Known monitored PVCs for the selected streams and filters.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"})",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable"
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "PVCs with usage",
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "PVCs with available directory measurements.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum((((${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw})) * 0 + 1) or (${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * 0))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable"
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Declared PV capacity",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "Sum of declared PV sizes with available measurements. These sizes describe monitored PVCs and may share physical storage.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum((${metric_prefix:raw}_capacity_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw}))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 2,
+          "noValue": "Unavailable"
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Measured PVC usage",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "description": "Sum of directory walks with available measurements. Overlapping volume paths can count the same data more than once.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum((${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw}))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 2,
+          "noValue": "Unavailable"
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "PVCs at 80%+",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum((${metric_prefix:raw}_used_ratio{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} and ((${metric_prefix:raw}_capacity_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw}) > 0)) >= bool 0.8)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Failed PVC walks",
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} == bool 0)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "noValue": "Unavailable",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "row",
+      "title": "PVC inventory",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Monitored PVCs",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 12
+      },
+      "description": "Rows follow PVC measurement health. Shared availability applies to the mapped filesystem and can repeat across PVCs.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_join((label_replace(label_replace(${metric_prefix:raw}_volume_scrape_success{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Directory status\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "label_replace(label_join((label_replace(label_replace((${metric_prefix:raw}_capacity_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw}), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Declared capacity\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "label_replace(label_join((label_replace(label_replace((${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw}), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Measured usage\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "D",
+          "expr": "label_replace(label_join((label_replace(label_replace((${metric_prefix:raw}_available_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw}), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Declared remaining\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "E",
+          "expr": "label_replace(label_join((label_replace(label_replace(100 * (${metric_prefix:raw}_used_ratio{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} and ((${metric_prefix:raw}_capacity_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw}) > 0)), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Declared usage %\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "F",
+          "expr": "label_replace(label_join((label_replace(label_replace(${metric_prefix:raw}_inodes_used{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Directory inodes\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "G",
+          "expr": "label_replace(label_join(((time() - (label_replace(label_replace(${metric_prefix:raw}_volume_last_success_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\") > 0)) or ((label_replace(label_replace(${metric_prefix:raw}_volume_last_success_timestamp_seconds{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\") == 0) - 1)) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Last successful walk\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "H",
+          "expr": "label_replace(label_join((label_replace(label_replace(${metric_prefix:raw}_volume_filesystem_info{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * on (cluster, job, instance, ${node_label:raw}, filesystem_id) group_left () (${metric_prefix:raw}_filesystem_available_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"} * ${storage_unit:raw}), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Shared available\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "I",
+          "expr": "label_replace(label_join((label_replace(label_replace(100 * (${metric_prefix:raw}_volume_filesystem_info{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * on (cluster, job, instance, ${node_label:raw}, filesystem_id) group_left () ${metric_prefix:raw}_filesystem_available_ratio{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Shared available %\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "J",
+          "expr": "label_replace(label_join((label_replace(label_replace(${metric_prefix:raw}_volume_filesystem_info{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"}, \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Mapping\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "monitoring_column",
+            "keepLabels": [
+              "pvc_namespace",
+              "persistentvolumeclaim",
+              "storage_node",
+              "persistentvolume",
+              "storageclass",
+              "volume_type",
+              "cluster",
+              "job",
+              "instance",
+              "filesystem_id",
+              "monitoring_key",
+              "monitoring_column"
+            ]
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "exclude": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "pvc_namespace",
+                "persistentvolumeclaim",
+                "storage_node",
+                "Declared capacity",
+                "Measured usage",
+                "Declared usage %",
+                "Directory status",
+                "Last successful walk",
+                "Shared available %",
+                "persistentvolume",
+                "storageclass",
+                "volume_type",
+                "cluster",
+                "job",
+                "instance",
+                "filesystem_id",
+                "Declared remaining",
+                "Directory inodes",
+                "Shared available"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "pvc_namespace": "Namespace",
+              "persistentvolumeclaim": "PVC",
+              "storage_node": "Node",
+              "persistentvolume": "PV",
+              "storageclass": "StorageClass",
+              "volume_type": "Volume type",
+              "cluster": "Cluster",
+              "job": "Job",
+              "instance": "Instance",
+              "filesystem_id": "Filesystem ID"
+            },
+            "indexByName": {
+              "pvc_namespace": 0,
+              "persistentvolumeclaim": 1,
+              "storage_node": 2,
+              "Declared capacity": 3,
+              "Measured usage": 4,
+              "Declared usage %": 5,
+              "Directory status": 6,
+              "Last successful walk": 7,
+              "Shared available %": 8,
+              "persistentvolume": 9,
+              "storageclass": 10,
+              "volume_type": 11,
+              "cluster": 12,
+              "job": 13,
+              "instance": 14,
+              "filesystem_id": 15,
+              "Declared remaining": 16,
+              "Directory inodes": 17,
+              "Shared available": 18,
+              "Mapping": 19
+            },
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Unavailable",
+                  "color": "#9FA7B3"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Directory status"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 1,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "Failed",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "Succeeded",
+                        "color": "green"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Declared capacity"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Measured usage"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Declared remaining"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Declared usage %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "green"
+                    },
+                    {
+                      "value": 80,
+                      "color": "orange"
+                    },
+                    {
+                      "value": 95,
+                      "color": "red"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Directory inodes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last successful walk"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "text": "Never"
+                      }
+                    }
+                  },
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "Unavailable",
+                        "color": "#9FA7B3"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Shared available"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Shared available %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 5.000000001,
+                      "color": "orange"
+                    },
+                    {
+                      "value": 15.000000001,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Mapping"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Namespace"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 107
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PVC"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Node"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PV"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "StorageClass"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 128
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volume type"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 121
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cluster"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Job"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Instance"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Filesystem ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 135
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Directory status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 156
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Declared capacity"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 163
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Measured usage"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 142
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Declared remaining"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Declared usage %"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 156
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Directory inodes"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 156
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last successful walk"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 184
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Shared available"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 156
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Shared available %"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Mapping"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Declared usage %",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "Capacity and usage trends",
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Measured directory usage",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Shows up to 10 PVCs with the highest measured usage at the end of the selected range.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_replace(((${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw})) and topk(10, (${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} @ end() * ${storage_unit:raw})), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{pvc_namespace}}/{{persistentvolumeclaim}} · {{storage_node}} · {{cluster}} {{job}}/{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Declared PV capacity",
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Shows up to 10 PVCs with the highest measured usage at the end of the selected range.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_replace(((${metric_prefix:raw}_capacity_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw})) and topk(10, (${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} @ end() * ${storage_unit:raw})), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{pvc_namespace}}/{{persistentvolumeclaim}} · {{storage_node}} · {{cluster}} {{job}}/{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Remaining declared capacity",
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Shows up to 10 PVCs with the highest measured usage at the end of the selected range.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_replace(((${metric_prefix:raw}_available_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw})) and topk(10, (${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} @ end() * ${storage_unit:raw})), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{pvc_namespace}}/{{persistentvolumeclaim}} · {{storage_node}} · {{cluster}} {{job}}/{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Declared capacity usage",
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Shows up to 10 PVCs with the highest measured usage at the end of the selected range.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_replace((100 * (${metric_prefix:raw}_used_ratio{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} and ((${metric_prefix:raw}_capacity_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw}) > 0))) and topk(10, (${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} @ end() * ${storage_unit:raw})), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{pvc_namespace}}/{{persistentvolumeclaim}} · {{storage_node}} · {{cluster}} {{job}}/{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "row",
+      "title": "Highest consumption and growth",
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Top PVCs by measured usage",
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 8,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_join((label_replace(label_replace(topk(10, (${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw})), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Measured usage\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "monitoring_column",
+            "keepLabels": [
+              "pvc_namespace",
+              "persistentvolumeclaim",
+              "storage_node",
+              "persistentvolume",
+              "storageclass",
+              "volume_type",
+              "cluster",
+              "job",
+              "instance",
+              "monitoring_key",
+              "monitoring_column"
+            ]
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "exclude": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "pvc_namespace",
+                "persistentvolumeclaim",
+                "storage_node",
+                "persistentvolume",
+                "storageclass",
+                "volume_type",
+                "cluster",
+                "job",
+                "instance",
+                "Measured usage"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "pvc_namespace": "Namespace",
+              "persistentvolumeclaim": "PVC",
+              "storage_node": "Node",
+              "persistentvolume": "PV",
+              "storageclass": "StorageClass",
+              "volume_type": "Volume type",
+              "cluster": "Cluster",
+              "job": "Job",
+              "instance": "Instance"
+            },
+            "indexByName": {
+              "pvc_namespace": 0,
+              "persistentvolumeclaim": 1,
+              "storage_node": 2,
+              "persistentvolume": 3,
+              "storageclass": 4,
+              "volume_type": 5,
+              "cluster": 6,
+              "job": 7,
+              "instance": 8,
+              "Measured usage": 9
+            },
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Unavailable",
+                  "color": "#9FA7B3"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Measured usage"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Measured usage",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Top PVCs by declared usage",
+      "gridPos": {
+        "x": 8,
+        "y": 35,
+        "w": 8,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_join((label_replace(label_replace(topk(10, 100 * (${metric_prefix:raw}_used_ratio{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} and ((${metric_prefix:raw}_capacity_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * ${storage_unit:raw}) > 0))), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Declared usage %\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "monitoring_column",
+            "keepLabels": [
+              "pvc_namespace",
+              "persistentvolumeclaim",
+              "storage_node",
+              "persistentvolume",
+              "storageclass",
+              "volume_type",
+              "cluster",
+              "job",
+              "instance",
+              "monitoring_key",
+              "monitoring_column"
+            ]
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "exclude": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "pvc_namespace",
+                "persistentvolumeclaim",
+                "storage_node",
+                "persistentvolume",
+                "storageclass",
+                "volume_type",
+                "cluster",
+                "job",
+                "instance",
+                "Declared usage %"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "pvc_namespace": "Namespace",
+              "persistentvolumeclaim": "PVC",
+              "storage_node": "Node",
+              "persistentvolume": "PV",
+              "storageclass": "StorageClass",
+              "volume_type": "Volume type",
+              "cluster": "Cluster",
+              "job": "Job",
+              "instance": "Instance"
+            },
+            "indexByName": {
+              "pvc_namespace": 0,
+              "persistentvolumeclaim": 1,
+              "storage_node": 2,
+              "persistentvolume": 3,
+              "storageclass": 4,
+              "volume_type": 5,
+              "cluster": 6,
+              "job": 7,
+              "instance": 8,
+              "Declared usage %": 9
+            },
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Unavailable",
+                  "color": "#9FA7B3"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Declared usage %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "green"
+                    },
+                    {
+                      "value": 80,
+                      "color": "orange"
+                    },
+                    {
+                      "value": 95,
+                      "color": "red"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Declared usage %",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 17,
+      "type": "table",
+      "title": "Top PVCs by directory inodes",
+      "gridPos": {
+        "x": 16,
+        "y": 35,
+        "w": 8,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_join((label_replace(label_replace(topk(10, ${metric_prefix:raw}_inodes_used{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"}), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Directory inodes\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "monitoring_column",
+            "keepLabels": [
+              "pvc_namespace",
+              "persistentvolumeclaim",
+              "storage_node",
+              "persistentvolume",
+              "storageclass",
+              "volume_type",
+              "cluster",
+              "job",
+              "instance",
+              "monitoring_key",
+              "monitoring_column"
+            ]
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "exclude": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "pvc_namespace",
+                "persistentvolumeclaim",
+                "storage_node",
+                "persistentvolume",
+                "storageclass",
+                "volume_type",
+                "cluster",
+                "job",
+                "instance",
+                "Directory inodes"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "pvc_namespace": "Namespace",
+              "persistentvolumeclaim": "PVC",
+              "storage_node": "Node",
+              "persistentvolume": "PV",
+              "storageclass": "StorageClass",
+              "volume_type": "Volume type",
+              "cluster": "Cluster",
+              "job": "Job",
+              "instance": "Instance"
+            },
+            "indexByName": {
+              "pvc_namespace": 0,
+              "persistentvolumeclaim": 1,
+              "storage_node": 2,
+              "persistentvolume": 3,
+              "storageclass": 4,
+              "volume_type": 5,
+              "cluster": 6,
+              "job": 7,
+              "instance": 8,
+              "Directory inodes": 9
+            },
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Unavailable",
+                  "color": "#9FA7B3"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Directory inodes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Directory inodes",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "Estimated net usage change over the selected range",
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 24,
+        "h": 10
+      },
+      "description": "Gauge delta extrapolated to the selected range. Requires at least two Prometheus samples and current usage data.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_join((label_replace(label_replace(topk(10, ((delta(${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"}[${__range}]) * ${storage_unit:raw}) and (count_over_time(${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"}[${__range}]) >= 2)) and ${metric_prefix:raw}_used_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"}), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\"), \"monitoring_column\", \"Usage change\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "monitoring_column",
+            "keepLabels": [
+              "pvc_namespace",
+              "persistentvolumeclaim",
+              "storage_node",
+              "persistentvolume",
+              "storageclass",
+              "volume_type",
+              "cluster",
+              "job",
+              "instance",
+              "monitoring_key",
+              "monitoring_column"
+            ]
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "exclude": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "pvc_namespace",
+                "persistentvolumeclaim",
+                "storage_node",
+                "persistentvolume",
+                "storageclass",
+                "volume_type",
+                "cluster",
+                "job",
+                "instance",
+                "Usage change"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "pvc_namespace": "Namespace",
+              "persistentvolumeclaim": "PVC",
+              "storage_node": "Node",
+              "persistentvolume": "PV",
+              "storageclass": "StorageClass",
+              "volume_type": "Volume type",
+              "cluster": "Cluster",
+              "job": "Job",
+              "instance": "Instance"
+            },
+            "indexByName": {
+              "pvc_namespace": 0,
+              "persistentvolumeclaim": 1,
+              "storage_node": 2,
+              "persistentvolume": 3,
+              "storageclass": 4,
+              "volume_type": 5,
+              "cluster": 6,
+              "job": 7,
+              "instance": 8,
+              "Usage change": 9
+            },
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Unavailable",
+                  "color": "#9FA7B3"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Usage change"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Usage change",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 19,
+      "type": "row",
+      "title": "Shared filesystem pressure",
+      "gridPos": {
+        "x": 0,
+        "y": 54,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 20,
+      "type": "table",
+      "title": "Shared backing space by PVC",
+      "gridPos": {
+        "x": 0,
+        "y": 55,
+        "w": 24,
+        "h": 10
+      },
+      "description": "Space available to unprivileged users on the shared filesystem. Several PVCs can show the same space.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(label_join((label_replace(label_replace(${metric_prefix:raw}_volume_filesystem_info{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * on (cluster, job, instance, ${node_label:raw}, filesystem_id) group_left () (${metric_prefix:raw}_filesystem_available_${storage_unit:text}{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"} * ${storage_unit:raw}), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\", \"filesystem_id\"), \"monitoring_column\", \"Available\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "label_replace(label_join((label_replace(label_replace(100 * (${metric_prefix:raw}_volume_filesystem_info{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\",${pvc_namespace_label:raw}=~\"${namespace}\",storageclass=~\"${storageclass}\",volume_type=~\"${volume_type}\",persistentvolumeclaim=~\"${persistentvolumeclaim}\"} * on (cluster, job, instance, ${node_label:raw}, filesystem_id) group_left () ${metric_prefix:raw}_filesystem_available_ratio{cluster=~\"${cluster}\",job=~\"${job}\",instance=~\"${instance}\",${node_label:raw}=~\"${node}\"}), \"pvc_namespace\", \"$1\", \"${pvc_namespace_label:raw}\", \"(.*)\"), \"storage_node\", \"$1\", \"${node_label:raw}\", \"(.*)\")) + 0, \"monitoring_key\", \"\\x1f\", \"pvc_namespace\", \"persistentvolumeclaim\", \"storage_node\", \"persistentvolume\", \"storageclass\", \"volume_type\", \"cluster\", \"job\", \"instance\", \"filesystem_id\"), \"monitoring_column\", \"Available %\", \"monitoring_key\", \".*\")",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "monitoring_column",
+            "keepLabels": [
+              "pvc_namespace",
+              "persistentvolumeclaim",
+              "storage_node",
+              "persistentvolume",
+              "storageclass",
+              "volume_type",
+              "cluster",
+              "job",
+              "instance",
+              "filesystem_id",
+              "monitoring_key",
+              "monitoring_column"
+            ]
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "exclude": {
+              "names": [
+                "Time"
+              ]
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "pvc_namespace",
+                "persistentvolumeclaim",
+                "storage_node",
+                "persistentvolume",
+                "storageclass",
+                "volume_type",
+                "cluster",
+                "job",
+                "instance",
+                "filesystem_id",
+                "Available",
+                "Available %"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "pvc_namespace": "Namespace",
+              "persistentvolumeclaim": "PVC",
+              "storage_node": "Node",
+              "persistentvolume": "PV",
+              "storageclass": "StorageClass",
+              "volume_type": "Volume type",
+              "cluster": "Cluster",
+              "job": "Job",
+              "instance": "Instance",
+              "filesystem_id": "Filesystem ID"
+            },
+            "indexByName": {
+              "pvc_namespace": 0,
+              "persistentvolumeclaim": 1,
+              "storage_node": 2,
+              "persistentvolume": 3,
+              "storageclass": 4,
+              "volume_type": 5,
+              "cluster": 6,
+              "job": 7,
+              "instance": 8,
+              "filesystem_id": 9,
+              "Available": 10,
+              "Available %": 11
+            },
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Unavailable",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Unavailable",
+                  "color": "#9FA7B3"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Available"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Available %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "red"
+                    },
+                    {
+                      "value": 5.000000001,
+                      "color": "orange"
+                    },
+                    {
+                      "value": 15.000000001,
+                      "color": "green"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Available %",
+            "desc": false
+          }
+        ]
+      }
+    }
+  ]
+}
