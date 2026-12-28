@@ -1,8 +1,11 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.27-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
 
-RUN apk add --no-cache ca-certificates git
+ENV GOTOOLCHAIN=local
+
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates git
 
 WORKDIR /src
 
@@ -12,13 +15,15 @@ RUN go mod download
 COPY . .
 
 ARG VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -trimpath \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /out/local-pvc-exporter \
     ./cmd/local-pvc-exporter
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 
 COPY --from=builder /out/local-pvc-exporter /local-pvc-exporter
 

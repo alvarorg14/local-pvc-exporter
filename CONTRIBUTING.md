@@ -5,7 +5,7 @@ Thank you for your interest in contributing!
 ## Getting started
 
 1. Fork the repository and clone it locally.
-2. Install Go 1.26+.
+2. Install Go 1.27.5 or later. Use the version in `go.mod` to match CI and release builds.
 3. Run `go mod download`.
 4. Make your changes and add tests where appropriate.
 5. Run `make test` and `make lint` before opening a pull request.
