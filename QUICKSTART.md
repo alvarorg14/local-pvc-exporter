@@ -5,7 +5,7 @@ Get **local-pvc-exporter** running on your Kubernetes cluster in minutes.
 ## Prerequisites
 
 - A Kubernetes cluster with `hostPath` or `local` PersistentVolumes
-- [Helm 3](https://helm.sh/docs/intro/install/)
+- [Helm with OCI support](https://helm.sh/docs/intro/install/) (Helm 3.8+ or Helm 4)
 - [kubectl](https://kubernetes.io/docs/tasks/tools/) configured for your cluster
 
 ## Install
@@ -21,23 +21,15 @@ helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-export
   --create-namespace
 ```
 
-Or install from the chart source in this repository:
-
-```bash
-helm install local-pvc-exporter ./charts/local-pvc-exporter \
-  --namespace monitoring \
-  --create-namespace
-```
-
 ## Enable Prometheus Scraping
 
-If you use the [Prometheus Operator](https://prometheus-operator.dev/), enable the ServiceMonitor:
+If the [Prometheus Operator](https://prometheus-operator.dev/) CRDs are installed, enable the ServiceMonitor on the existing release:
 
 ```bash
-helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
+helm upgrade local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
   --version X.Y.Z \
   --namespace monitoring \
-  --create-namespace \
+  --reuse-values \
   --set serviceMonitor.enabled=true
 ```
 
@@ -46,14 +38,20 @@ helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-export
 Confirm the DaemonSet pods are running:
 
 ```bash
+kubectl rollout status -n monitoring daemonset/local-pvc-exporter --timeout=2m
 kubectl get pods -n monitoring -l app.kubernetes.io/name=local-pvc-exporter
 ```
 
-Port-forward to a pod and fetch metrics:
+Port-forward the Service:
 
 ```bash
 kubectl port-forward -n monitoring svc/local-pvc-exporter 8080:8080
-curl -s localhost:8080/metrics | grep local_pvc
+```
+
+In a second terminal, fetch metrics:
+
+```bash
+curl --fail --silent --show-error http://localhost:8080/metrics | grep '^local_pvc_'
 ```
 
 Check exporter logs for a successful scrape:
@@ -62,7 +60,7 @@ Check exporter logs for a successful scrape:
 kubectl logs -n monitoring -l app.kubernetes.io/name=local-pvc-exporter --tail=20
 ```
 
-Look for a log line like `scrape complete` with `errors: 0`.
+Look for `scrape complete` with `"errors":0`. Per-PVC samples appear after a successful measurement for a bound volume on the node serving the request.
 
 ## Try Some PromQL
 
@@ -81,7 +79,7 @@ local_pvc_available_bytes{persistentvolumeclaim="my-data"}
 
 ## Common Tweaks
 
-Change the output unit or scrape interval at install time:
+Change the output unit or scrape interval on the existing release:
 
 ```bash
 helm upgrade local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \

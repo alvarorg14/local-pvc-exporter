@@ -19,7 +19,7 @@ This document provides context and guidelines for AI coding assistants working o
 
 - **Location**: `cmd/local-pvc-exporter/` (main entry), `internal/` (core logic)
 - **Module**: `github.com/alvarorg14/local-pvc-exporter`
-- **Go version**: 1.27.5 or later. CI and release builds use the version in `go.mod`.
+- **Go version**: Use the version in [`go.mod`](go.mod) to match CI and release builds.
 - **Key dependencies**: `prometheus/client_golang`, `k8s.io/client-go`
 
 ### Key Components
@@ -97,10 +97,9 @@ make helm-lint # helm lint + helm template
 
 ### Prerequisites
 
-- Go 1.27.5 or later
-- [golangci-lint](https://golangci-lint.run/) v2.x (CI uses v2.16.0)
-- Helm 3 (for chart validation)
-- kubectl (for `make run`)
+- Go as pinned in `go.mod`, with cgo and a C compiler for race-enabled tests
+- golangci-lint, Helm, Kind, and kubectl as pinned in [`install-tools.sh`](.github/scripts/install-tools.sh)
+- Bash and a running Docker Engine with BuildKit for `make test-integration`
 
 ## Testing Conventions
 
@@ -112,55 +111,16 @@ make helm-lint # helm lint + helm template
 - `internal/diskusage` tests real filesystem operations in temporary directories. Derive expected usage from allocated blocks and include each distinct inode once.
 - `internal/config` parses test arguments with an isolated flag set and controls environment variables using `t.Setenv`.
 - `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions.
-- Run `make test-integration` with Go, Bash, Docker, Kind, kubectl, and Helm. CI pins Kind v0.31.0, kubectl v1.35.0, and Helm v4.3.3. On failure, review the exported logs, events, and resource descriptions before rerunning. See [CONTRIBUTING.md](CONTRIBUTING.md) for diagnostic paths.
+- Run `make test-integration` with Go, Bash, Docker, Kind, kubectl, and Helm. Use the CI tool pins and the image in `tests/integration/kind-config.yaml`. On failure, review the exported logs, events, and resource descriptions before rerunning. See [CONTRIBUTING.md](CONTRIBUTING.md) for diagnostic paths.
 
 ## CI & Release
 
-### CI (`.github/workflows/ci.yml`)
+[MAINTENANCE.md](MAINTENANCE.md) defines the merge checks, GitHub ruleset, dependency policy, release workflow, and recovery procedures.
 
-Runs on every pull request targeting `main` and every push to `main`.
-
-| Job | Command |
-|-----|---------|
-| test | `go mod verify`, `make cover`, coverage artifact, `go build` |
-| integration | `make test-integration` in a two-node Kind cluster |
-| lint | golangci-lint v2.16.0 |
-| helm | `helm lint`, `helm template`, `helm package` |
-| goreleaser | GoReleaser check and credential-free snapshot for Linux AMD64 and ARM64, with binary and image SPDX JSON SBOMs |
-| container-scan | Trivy scans both GoReleaser image archives, uploads full and unfixed reports, and fails on fixable HIGH or CRITICAL findings or scan errors |
-| workflow-lint | actionlint for every workflow and ShellCheck for CI scripts |
-
-### Vulnerability scanning (`.github/workflows/vuln.yml`)
-
-The required `govulncheck` check uses the Go version from `go.mod` and fails on reachable vulnerabilities or scan errors. It publishes the scan output as a CI artifact. CI and the vulnerability workflow can both be called with the exact release SHA.
-
-| Trigger | Purpose |
-|---------|---------|
-| Weekly schedule (Mondays 06:00 UTC) | Catch new CVEs without a commit |
-| `workflow_dispatch` | Manual on-demand scan |
-| Pull request to `main` | Block merging if the scan fails |
-| Push to `main` | Check the merged commit |
-
-### Dependency updates (Renovate)
-
-[`renovate.json`](renovate.json) tracks Go modules, the Go toolchain, Docker image digests, pinned GitHub Action SHAs, and CI tools. The policy opts specific patches, stable minor updates, and digest refreshes into native squash auto-merge. Keep the upstream version comment beside each Action SHA and the readable tag beside each Docker digest. Renovate PRs carry a `dependencies` or `ci` label. The protected-base [Renovate Policy workflow](.github/workflows/renovate-policy.yml) checks trusted authorship and scope against the PR head, and CI verifies toolchain, Kubernetes client, and runtime image alignment. Keep the rules in sync with [the maintenance policy](CONTRIBUTING.md#automated-dependency-maintenance) and retain the human approval rule.
-
-### PR Policy (`.github/workflows/pr-policy.yml`)
-
-Pull requests must carry **exactly one** policy label.
-
-- `breaking-change`, `feature`, `enhancement`, `bug`, `dependencies`, `documentation`, `deprecations`, `ci`
-
-The active `Main branch protection` ruleset should require `Check labels`, the seven CI jobs, and `govulncheck`, with branch synchronization and existing approval safeguards enabled. Require `Renovate merge eligibility` once the protected-base workflow has reported on a pull request head. See [CONTRIBUTING.md](CONTRIBUTING.md#required-checks-on-main) for the exact check contexts and repository settings.
-
-### Release automation
-
-- `.github/workflows/auto-release.yml` queues draft refreshes after pushes to `main` alongside weekly releases on Mondays at 08:15 UTC and manual dispatches. It refreshes the untagged stable draft while no release is reserved. The planner compares shipped paths against the latest published stable version. Keep its path rules in sync with the major and minor predicates in the Release Drafter template.
-- `.github/workflows/release-drafter.yml` calculates the version and notes for the selected SHA in read-only mode. `.github/workflows/release.yml` calls CI and the Go vulnerability scan with that SHA, then validates and saves the release bundle. Dry runs end at bundle preparation.
-- GoReleaser builds the Linux AMD64 and ARM64 tarballs, SHA-256 checksums, SPDX SBOMs, and distroless images. The release workflow assembles the scanned images into an OCI index, generates image SBOMs for their platform manifest digests, and validates the version-matched Helm package.
-- Live releases stage an exact tag and GitHub draft, verify the assets and GHCR packages, promote stable floating tags, and finalize the GitHub release. A manual prepare-only run leaves final publication to the maintainer. The annotated tag records the original Actions bundle for safe recovery. GitHub and package writes are scoped to jobs that update drafts or publish artifacts.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md#automated-releases) for manual releases and recovery and [SECURITY.md](SECURITY.md#ci-and-release-security) for report handling and vulnerability policy.
+- Every PR targeting `main` needs exactly one policy label. The policy labels are `breaking-change`, `feature`, `enhancement`, `bug`, `dependencies`, `documentation`, `deprecations`, and `ci`. Preserve the required checks, strict branch synchronization, squash merging, and human approval.
+- Keep Go and Kubernetes client versions and production Dockerfile pins aligned. Preserve the upstream version comment beside each Action SHA, the readable tag beside each image digest, and the Renovate annotation beside each CI tool pin. Keep Renovate outside the ruleset bypass list.
+- Preserve read-only workflow defaults, protected-base evaluation of the current Renovate PR head, exact-SHA release gates, and separate job grants for status, release, and package writes.
+- Keep shipped path rules aligned between the release planner and Release Drafter template. Use **Automated Release** for dry runs and live releases. Preserve versioned artifacts during [partial release recovery](MAINTENANCE.md#recover-a-partial-release).
 
 ## Quality Assurance Requirements
 
@@ -189,6 +149,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#automated-releases) for manual releases an
 - Update `QUICKSTART.md` if install/verify steps change
 - Update `AGENTS.md` for architectural changes
 - Update Helm chart README if values change
+- Update `MAINTENANCE.md` for changes to dependency, CI, security gate, release, or recovery operations
 
 ### Pre-Commit Checklist
 
@@ -230,3 +191,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#automated-releases) for manual releases an
 - [QUICKSTART.md](QUICKSTART.md) — Get running in minutes
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Contributor workflow
 - [SECURITY.md](SECURITY.md) — Security policy and vulnerability reporting
+- [MAINTENANCE.md](MAINTENANCE.md) — Automated maintenance and release operations
