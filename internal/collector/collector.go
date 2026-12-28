@@ -27,9 +27,9 @@ type volumeSample struct {
 
 // Collector scrapes PVC metrics on an interval and exposes them via Prometheus.
 type Collector struct {
-	cfg        *config.Config
-	discoverer *discovery.Discoverer
-	walker     *diskusage.Walker
+	cfg      *config.Config
+	discover func(context.Context) ([]discovery.Volume, error)
+	measure  func(context.Context, string) (diskusage.Result, error)
 
 	mu            sync.RWMutex
 	samples       []volumeSample
@@ -54,14 +54,22 @@ type Collector struct {
 func New(cfg *config.Config, client *kube.Client, reg prometheus.Registerer) *Collector {
 	discoverer := discovery.New(client, cfg.NodeName, cfg.HostRoot)
 	walker := diskusage.New(cfg.DUTimeout)
+	return newCollector(cfg, reg, discoverer.Discover, walker.Measure)
+}
 
+func newCollector(
+	cfg *config.Config,
+	reg prometheus.Registerer,
+	discover func(context.Context) ([]discovery.Volume, error),
+	measure func(context.Context, string) (diskusage.Result, error),
+) *Collector {
 	suffix := cfg.MetricSuffix()
 	prefix := cfg.MetricPrefix
 
 	c := &Collector{
-		cfg:        cfg,
-		discoverer: discoverer,
-		walker:     walker,
+		cfg:      cfg,
+		discover: discover,
+		measure:  measure,
 	}
 
 	labelNames := []string{
@@ -141,7 +149,7 @@ func New(cfg *config.Config, client *kube.Client, reg prometheus.Registerer) *Co
 
 // Run starts the background scrape loop until ctx is cancelled.
 func (c *Collector) Run(ctx context.Context) {
-	c.scrape(ctx)
+	_ = c.ScrapeOnce(ctx) // ScrapeOnce logs discovery errors and records them in metrics.
 
 	ticker := time.NewTicker(c.cfg.ScrapeInterval)
 	defer ticker.Stop()
@@ -151,20 +159,21 @@ func (c *Collector) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			c.scrape(ctx)
+			_ = c.ScrapeOnce(ctx)
 		}
 	}
 }
 
-func (c *Collector) scrape(ctx context.Context) {
+// ScrapeOnce performs a single scrape and returns any discovery error.
+func (c *Collector) ScrapeOnce(ctx context.Context) error {
 	start := time.Now()
 	slog.Info("starting scrape")
 
-	volumes, err := c.discoverer.Discover(ctx)
+	volumes, err := c.discover(ctx)
 	if err != nil {
 		slog.Error("discovery failed", "error", err)
 		c.recordScrapeFailure(start)
-		return
+		return fmt.Errorf("discover: %w", err)
 	}
 
 	samples := make([]volumeSample, 0, len(volumes))
@@ -180,7 +189,7 @@ func (c *Collector) scrape(ctx context.Context) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			result, err := c.walker.Measure(ctx, vol.HostPath)
+			result, err := c.measure(ctx, vol.HostPath)
 			if err != nil {
 				slog.Error("du failed",
 					"pvc", vol.PVCName,
@@ -196,11 +205,11 @@ func (c *Collector) scrape(ctx context.Context) {
 
 			labels := prometheus.Labels{
 				"persistentvolumeclaim": vol.PVCName,
-				"namespace":               vol.Namespace,
-				"persistentvolume":        vol.PVName,
-				"storageclass":            vol.StorageClass,
-				"node":                    vol.NodeName,
-				"volume_type":             string(vol.VolumeType),
+				"namespace":             vol.Namespace,
+				"persistentvolume":      vol.PVName,
+				"storageclass":          vol.StorageClass,
+				"node":                  vol.NodeName,
+				"volume_type":           string(vol.VolumeType),
 			}
 
 			mu.Lock()
@@ -224,6 +233,7 @@ func (c *Collector) scrape(ctx context.Context) {
 		"errors", scrapeErrors,
 		"duration", time.Since(start),
 	)
+	return nil
 }
 
 func (c *Collector) updateMetrics(samples []volumeSample, duration time.Duration, errors float64) {
@@ -282,15 +292,4 @@ func maxInt64(a, b int64) int64 {
 		return a
 	}
 	return b
-}
-
-// ScrapeOnce performs a single scrape (useful for testing).
-func (c *Collector) ScrapeOnce(ctx context.Context) error {
-	volumes, err := c.discoverer.Discover(ctx)
-	if err != nil {
-		return fmt.Errorf("discover: %w", err)
-	}
-	_ = volumes
-	c.scrape(ctx)
-	return nil
 }

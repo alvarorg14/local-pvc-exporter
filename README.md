@@ -85,7 +85,7 @@ Default prefix: `local_pvc` (configurable). Default unit: `bytes`.
 | `local_pvc_capacity_bytes` | Declared PVC capacity |
 | `local_pvc_used_bytes` | Measured used capacity (du-style) |
 | `local_pvc_available_bytes` | Capacity minus used (clamped at 0) |
-| `local_pvc_used_ratio` | Used / capacity ratio (0..1) |
+| `local_pvc_used_ratio` | Used divided by declared capacity. Zero when capacity is zero and above 1 when usage exceeds capacity. |
 | `local_pvc_inodes_used` | File and directory count in the PVC data path (du-style) |
 | `local_pvc_inodes` | Total filesystem inodes (equivalent to `kubelet_volume_stats_inodes`) |
 | `local_pvc_inodes_free` | Free filesystem inodes (equivalent to `kubelet_volume_stats_inodes_free`) |
@@ -141,7 +141,7 @@ helm install local-pvc-exporter ./charts/local-pvc-exporter \
 | `--host-root` / `HOST_ROOT` | `/host` | Host filesystem mount inside pod |
 | `--node-name` / `NODE_NAME` | *(required)* | Node name (set via downward API in Helm) |
 | `--du-concurrency` / `DU_CONCURRENCY` | `4` | Max concurrent du operations |
-| `--du-timeout` / `DU_TIMEOUT` | `10m` | Per-volume du timeout |
+| `--du-timeout` / `DU_TIMEOUT` | `10m` | Per-volume du timeout. Must be greater than zero. |
 | `--kubeconfig` / `KUBECONFIG` | *(empty)* | Kubeconfig path (in-cluster if empty) |
 
 ### Helm values

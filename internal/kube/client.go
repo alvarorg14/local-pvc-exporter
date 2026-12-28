@@ -31,7 +31,12 @@ func New(kubeconfig string) (*Client, error) {
 		return nil, fmt.Errorf("create clientset: %w", err)
 	}
 
-	return &Client{clientset: clientset}, nil
+	return NewWithClientset(clientset), nil
+}
+
+// NewWithClientset wraps an existing Kubernetes clientset.
+func NewWithClientset(clientset kubernetes.Interface) *Client {
+	return &Client{clientset: clientset}
 }
 
 func buildConfig(kubeconfig string) (*rest.Config, error) {

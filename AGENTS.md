@@ -59,7 +59,7 @@ This document provides context and guidelines for AI coding assistants working o
 | `--host-root` / `HOST_ROOT` | `/host` | Host filesystem mount inside pod |
 | `--node-name` / `NODE_NAME` | **required** | Node name |
 | `--du-concurrency` / `DU_CONCURRENCY` | `4` | Max concurrent du operations |
-| `--du-timeout` / `DU_TIMEOUT` | `10m` | Per-volume du timeout |
+| `--du-timeout` / `DU_TIMEOUT` | `10m` | Positive per-volume du timeout |
 | `--kubeconfig` / `KUBECONFIG` | *(empty)* | Kubeconfig path (in-cluster if empty) |
 
 ## Key Files
@@ -83,8 +83,9 @@ Use `make` targets as the canonical development commands:
 
 ```bash
 make help      # List all targets
-make test      # go test -race ./...
-make cover     # go test -race -coverprofile=coverage.out ./...
+make test             # go test -race ./...
+make test-integration # Run the PVC lifecycle suite in a disposable Kind cluster
+make cover            # go test -race -coverprofile=coverage.out ./...
 make build     # go build -o bin/local-pvc-exporter ./cmd/local-pvc-exporter
 make run       # Run locally with NODE_NAME from kubectl
 make lint      # golangci-lint run
@@ -105,12 +106,13 @@ make helm-lint # helm lint + helm template
 
 - Standard library `testing` only (no testify)
 - Table-driven tests where appropriate
-- Test files live beside source: `*_test.go`
-- Existing tests:
-  - `internal/config/config_test.go` — unit parsing and conversion
-  - `internal/discovery/discovery_test.go` — node matching helpers
-  - `internal/diskusage/diskusage_test.go` — directory walk with temp dirs
-- Run: `make test` or `go test -race ./...`
+- Unit tests live beside source as `*_test.go` files. Run them with `make test` and generate a statement coverage profile with `make cover`.
+- `internal/collector` uses an isolated Prometheus registry per test and injected discovery and measurement functions. Use `ScrapeOnce` to test one collection cycle and assert on the registry.
+- `internal/discovery` uses a Kubernetes fake clientset and temporary host paths. Cover new filters with realistic PV and PVC associations and check affinity for both matching and nonmatching nodes.
+- `internal/diskusage` tests real filesystem operations in temporary directories. Derive expected usage from allocated blocks and include each distinct inode once.
+- `internal/config` parses test arguments with an isolated flag set and controls environment variables using `t.Setenv`.
+- `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions.
+- Run `make test-integration` with Go, Bash, Docker, Kind, kubectl, and Helm. CI pins Kind v0.31.0, kubectl v1.35.0, and Helm v4.3.3. On failure, review the exported logs, events, and resource descriptions before rerunning. See [CONTRIBUTING.md](CONTRIBUTING.md) for diagnostic paths.
 
 ## CI & Release
 
@@ -120,8 +122,9 @@ Triggers on push/PR to `main`:
 
 | Job | Command |
 |-----|---------|
-| test | `go mod verify`, `go test -race -coverprofile=coverage.out ./...`, `go build` |
-| lint | golangci-lint v2.12.2 |
+| test | `go mod verify`, `make cover`, coverage artifact, `go build` |
+| integration | `make test-integration` in a two-node Kind cluster |
+| lint | golangci-lint v2.16.0 |
 | helm | `helm lint`, `helm template`, `helm package` |
 | goreleaser | `goreleaser check`, `goreleaser release --snapshot --clean` |
 

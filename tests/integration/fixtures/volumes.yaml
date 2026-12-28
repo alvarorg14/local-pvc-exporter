@@ -1,0 +1,113 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: integration-static
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: Immediate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: integration-hostpath
+spec:
+  storageClassName: integration-static
+  capacity:
+    storage: 16Mi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: hostpath
+    namespace: pvc-integration
+  hostPath:
+    path: /var/local/local-pvc-exporter-integration/hostpath
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: integration-local
+spec:
+  storageClassName: integration-static
+  capacity:
+    storage: 16Mi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  claimRef:
+    name: local
+    namespace: pvc-integration
+  local:
+    path: /var/local/local-pvc-exporter-integration/local
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - WORKER_NODE
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hostpath
+spec:
+  storageClassName: integration-static
+  volumeName: integration-hostpath
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 16Mi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: local
+spec:
+  storageClassName: integration-static
+  volumeName: integration-local
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 16Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: writer-hostpath
+spec:
+  nodeSelector:
+    kubernetes.io/hostname: WORKER_NODE
+  containers:
+    - name: writer
+      image: busybox:1.37.0
+      command: ["sleep", "1800"]
+      volumeMounts:
+        - mountPath: /data
+          name: data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: hostpath
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: writer-local
+spec:
+  nodeSelector:
+    kubernetes.io/hostname: WORKER_NODE
+  containers:
+    - name: writer
+      image: busybox:1.37.0
+      command: ["sleep", "1800"]
+      volumeMounts:
+        - mountPath: /data
+          name: data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: local

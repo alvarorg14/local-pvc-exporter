@@ -1,6 +1,9 @@
 package config
 
 import (
+	"flag"
+	"io"
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,7 +15,7 @@ func TestParseUnit(t *testing.T) {
 		wantErr bool
 	}{
 		{"bytes", UnitBytes, false},
-		{"BYTES", UnitBytes, false},
+		{" BYTES ", UnitBytes, false},
 		{"kib", UnitKiB, false},
 		{"mib", UnitMiB, false},
 		{"gib", UnitGiB, false},
@@ -38,19 +41,20 @@ func TestParseUnit(t *testing.T) {
 }
 
 func TestConvertBytes(t *testing.T) {
-	cfg := &Config{Unit: UnitKiB}
-	if got := cfg.ConvertBytes(2048); got != 2 {
-		t.Errorf("ConvertBytes(2048) with kib = %f, want 2", got)
-	}
-
-	cfg.Unit = UnitMiB
-	if got := cfg.ConvertBytes(2 * 1024 * 1024); got != 2 {
-		t.Errorf("ConvertBytes with mib = %f, want 2", got)
-	}
-
-	cfg.Unit = UnitBytes
-	if got := cfg.ConvertBytes(100); got != 100 {
-		t.Errorf("ConvertBytes with bytes = %f, want 100", got)
+	for _, tt := range []struct {
+		unit  Unit
+		bytes int64
+		want  float64
+	}{
+		{UnitBytes, 1536, 1536},
+		{UnitKiB, 1536, 1.5},
+		{UnitMiB, 1536 * 1024, 1.5},
+		{UnitGiB, 1536 * 1024 * 1024, 1.5},
+	} {
+		cfg := &Config{Unit: tt.unit}
+		if got := cfg.ConvertBytes(tt.bytes); got != tt.want {
+			t.Errorf("ConvertBytes(%d) with %s = %v, want %v", tt.bytes, tt.unit, got, tt.want)
+		}
 	}
 }
 
@@ -73,9 +77,115 @@ func TestMetricSuffix(t *testing.T) {
 	}
 }
 
-func TestEnvDuration(t *testing.T) {
-	t.Setenv("TEST_DURATION", "30s")
-	if got := envDuration("TEST_DURATION", time.Minute); got != 30*time.Second {
-		t.Errorf("envDuration = %v, want 30s", got)
+func TestLoadConfigurationPrecedence(t *testing.T) {
+	defaults := Config{
+		MetricPrefix: "local_pvc", ScrapeInterval: 5 * time.Minute, Unit: UnitBytes,
+		ListenAddress: ":8080", HostRoot: "/host", NodeName: "default-node",
+		DUConcurrency: 4, DUTimeout: 10 * time.Minute,
 	}
+	env := map[string]string{
+		"METRIC_PREFIX": "env_pvc", "SCRAPE_INTERVAL": "30s", "UNIT": "kib",
+		"LISTEN_ADDRESS": ":9090", "HOST_ROOT": "/env", "KUBECONFIG": "/env/kubeconfig",
+		"NODE_NAME": "env-node", "DU_CONCURRENCY": "6", "DU_TIMEOUT": "15s",
+	}
+	environment := Config{
+		MetricPrefix: "env_pvc", ScrapeInterval: 30 * time.Second, Unit: UnitKiB,
+		ListenAddress: ":9090", HostRoot: "/env", Kubeconfig: "/env/kubeconfig",
+		NodeName: "env-node", DUConcurrency: 6, DUTimeout: 15 * time.Second,
+	}
+	flags := []string{
+		"--metric-prefix=flag_pvc", "--scrape-interval=1s", "--unit=gib",
+		"--listen-address=:9191", "--host-root=/flags", "--kubeconfig=/flags/kubeconfig",
+		"--node-name=flag-node", "--du-concurrency=1", "--du-timeout=500ms",
+	}
+	commandLine := Config{
+		MetricPrefix: "flag_pvc", ScrapeInterval: time.Second, Unit: UnitGiB,
+		ListenAddress: ":9191", HostRoot: "/flags", Kubeconfig: "/flags/kubeconfig",
+		NodeName: "flag-node", DUConcurrency: 1, DUTimeout: 500 * time.Millisecond,
+	}
+	for _, tt := range []struct {
+		name string
+		env  map[string]string
+		args []string
+		want Config
+	}{
+		{"defaults", nil, []string{"--node-name=default-node"}, defaults},
+		{"environment", env, nil, environment},
+		{"command line", nil, flags, commandLine},
+		{"command line overrides environment", env, flags, commandLine},
+		{"malformed environment falls back to defaults", map[string]string{
+			"SCRAPE_INTERVAL": "invalid", "DU_CONCURRENCY": "invalid", "DU_TIMEOUT": "invalid",
+		}, []string{"--node-name=default-node"}, defaults},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearConfigEnv(t)
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			cfg, err := load(testFlagSet(), tt.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if *cfg != tt.want {
+				t.Errorf("config = %+v, want %+v", *cfg, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadInvalidConfiguration(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		arg  string
+		env  string
+		val  string
+		want string
+	}{
+		{name: "missing node name", want: "node-name is required"},
+		{name: "empty prefix", arg: "--metric-prefix=", want: "metric-prefix cannot be empty"},
+		{name: "unsupported unit", env: "UNIT", val: "tb", want: "invalid unit"},
+		{name: "invalid scrape interval syntax", arg: "--scrape-interval=soon", want: "for flag -scrape-interval:"},
+		{name: "scrape interval below minimum", arg: "--scrape-interval=999ms", want: "scrape-interval must be at least 1s"},
+		{name: "negative scrape interval", env: "SCRAPE_INTERVAL", val: "-1s", want: "scrape-interval must be at least 1s"},
+		{name: "invalid concurrency syntax", arg: "--du-concurrency=many", want: "for flag -du-concurrency:"},
+		{name: "zero concurrency", arg: "--du-concurrency=0", want: "du-concurrency must be at least 1"},
+		{name: "negative concurrency", env: "DU_CONCURRENCY", val: "-1", want: "du-concurrency must be at least 1"},
+		{name: "invalid timeout syntax", arg: "--du-timeout=soon", want: "for flag -du-timeout:"},
+		{name: "zero timeout", arg: "--du-timeout=0s", want: "du-timeout must be greater than 0"},
+		{name: "negative timeout", env: "DU_TIMEOUT", val: "-1s", want: "du-timeout must be greater than 0"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearConfigEnv(t)
+			var args []string
+			if tt.arg != "" || tt.env != "" {
+				args = append(args, "--node-name=worker")
+			}
+			if tt.arg != "" {
+				args = append(args, tt.arg)
+			}
+			if tt.env != "" {
+				t.Setenv(tt.env, tt.val)
+			}
+			cfg, err := load(testFlagSet(), args)
+			if err == nil || !strings.Contains(err.Error(), tt.want) || cfg != nil {
+				t.Errorf("load() = %+v, %v, want nil config and error containing %q", cfg, err, tt.want)
+			}
+		})
+	}
+}
+
+func clearConfigEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"METRIC_PREFIX", "SCRAPE_INTERVAL", "UNIT", "LISTEN_ADDRESS", "HOST_ROOT",
+		"KUBECONFIG", "NODE_NAME", "DU_CONCURRENCY", "DU_TIMEOUT",
+	} {
+		t.Setenv(key, "")
+	}
+}
+
+func testFlagSet() *flag.FlagSet {
+	flags := flag.NewFlagSet("local-pvc-exporter", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	return flags
 }
