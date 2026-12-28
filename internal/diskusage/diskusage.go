@@ -39,6 +39,9 @@ func (w *Walker) Measure(ctx context.Context, path string) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, w.timeout)
 	defer cancel()
 
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	if path == "" {
 		return Result{}, fmt.Errorf("stat root: %w", os.ErrNotExist)
 	}
@@ -106,6 +109,9 @@ func (w *usageWalk) directory(ctx context.Context, dir *os.File, info os.FileInf
 	// Readdir returns no-follow metadata relative to the open directory.
 	// Opening children by descriptor keeps the walk anchored during renames.
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		entries, err := dir.Readdir(128)
 		if err != nil && err != io.EOF {
 			return err

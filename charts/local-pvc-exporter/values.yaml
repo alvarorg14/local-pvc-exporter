@@ -79,6 +79,10 @@ discovery:
 metricPrefix: local_pvc
 # -- Interval between PVC capacity scrapes (maps to `--scrape-interval`)
 scrapeInterval: 5m
+# -- Timeout for volume discovery (maps to `--discovery-timeout`)
+discoveryTimeout: 1m
+# -- Maximum age of exposed storage measurements (maps to `--max-stale-age`)
+maxStaleAge: 30m
 # -- Output unit for capacity metrics: `bytes`, `kib`, `mib`, `gib` (maps to `--unit`)
 unit: bytes
 # -- HTTP listen address for metrics and health endpoints (maps to `--listen-address`)

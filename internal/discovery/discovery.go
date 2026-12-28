@@ -25,8 +25,10 @@ const (
 // Volume represents a discovered PVC-backed volume on this node.
 type Volume struct {
 	PVCName       string
+	PVCUID        types.UID
 	Namespace     string
 	PVName        string
+	PVUID         types.UID
 	StorageClass  string
 	NodeName      string
 	VolumeType    VolumeType
@@ -68,14 +70,21 @@ func (d *Discoverer) Discover(ctx context.Context) ([]Volume, error) {
 
 	claims := make(map[types.NamespacedName]*corev1.PersistentVolumeClaim, len(pvcList.Items))
 	for i := range pvcList.Items {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		pvc := &pvcList.Items[i]
 		claims[types.NamespacedName{Namespace: pvc.Namespace, Name: pvc.Name}] = pvc
 	}
 
-	root, rootErr := os.OpenRoot(d.hostRoot)
-	if root != nil {
-		defer func() { _ = root.Close() }()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
+	root, err := os.OpenRoot(d.hostRoot)
+	if err != nil {
+		return nil, fmt.Errorf("open host root %q: %w", d.hostRoot, err)
+	}
+	defer func() { _ = root.Close() }()
 
 	var node *corev1.Node
 	var volumes []Volume
@@ -154,11 +163,7 @@ func (d *Discoverer) Discover(ctx context.Context) ([]Volume, error) {
 		}
 
 		resolved := filepath.Join(d.hostRoot, relative)
-		err = rootErr
-		if err == nil {
-			err = checkDirectory(root, relative)
-		}
-		if err != nil {
+		if err := checkDirectory(root, relative); err != nil {
 			reason := pathFailureReason(err)
 			// A matched affinity establishes eligibility even if storage is unavailable.
 			if affinity == nil || !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission) {
@@ -175,8 +180,10 @@ func (d *Discoverer) Discover(ctx context.Context) ([]Volume, error) {
 		capacity := pv.Spec.Capacity[corev1.ResourceStorage]
 		volumes = append(volumes, Volume{
 			PVCName:       pvc.Name,
+			PVCUID:        pvc.UID,
 			Namespace:     pvc.Namespace,
 			PVName:        pv.Name,
+			PVUID:         pv.UID,
 			StorageClass:  resolveStorageClass(pv, pvc),
 			NodeName:      d.nodeName,
 			VolumeType:    volumeType,

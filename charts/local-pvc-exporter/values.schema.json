@@ -122,6 +122,24 @@
     "scrapeInterval": {
       "type": "string"
     },
+    "discoveryTimeout": {
+      "description": "Positive timeout for volume discovery.",
+      "default": "1m",
+      "type": "string",
+      "pattern": "^\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+$",
+      "not": {
+        "pattern": "^\\+?([0.]+(ns|us|µs|μs|ms|s|m|h))+$"
+      }
+    },
+    "maxStaleAge": {
+      "description": "Positive maximum age of exposed storage measurements.",
+      "default": "30m",
+      "type": "string",
+      "pattern": "^\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+$",
+      "not": {
+        "pattern": "^\\+?([0.]+(ns|us|µs|μs|ms|s|m|h))+$"
+      }
+    },
     "unit": {
       "type": "string",
       "enum": ["bytes", "kib", "mib", "gib"]

@@ -3,6 +3,7 @@ package config
 import (
 	"flag"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -81,31 +82,34 @@ func TestLoadConfigurationPrecedence(t *testing.T) {
 	defaults := Config{
 		MetricPrefix: "local_pvc", ScrapeInterval: 5 * time.Minute, Unit: UnitBytes,
 		ListenAddress: ":8080", HostRoot: "/host", HostRootMountPath: "/", NodeName: "default-node",
-		DUConcurrency: 4, DUTimeout: 10 * time.Minute,
+		DUConcurrency: 4, DUTimeout: 10 * time.Minute, DiscoveryTimeout: time.Minute, MaxStaleAge: 30 * time.Minute,
 	}
 	env := map[string]string{
 		"METRIC_PREFIX": "env_pvc", "SCRAPE_INTERVAL": "30s", "UNIT": "kib",
 		"LISTEN_ADDRESS": ":9090", "HOST_ROOT": "/env", "KUBECONFIG": "/env/kubeconfig",
 		"HOST_ROOT_MOUNT_PATH": "/env/data/", "REQUIRE_HOSTPATH_NODE_AFFINITY": "true",
 		"NODE_NAME": "env-node", "DU_CONCURRENCY": "6", "DU_TIMEOUT": "15s",
+		"DISCOVERY_TIMEOUT": "4s", "MAX_STALE_AGE": "3h",
 	}
 	environment := Config{
 		MetricPrefix: "env_pvc", ScrapeInterval: 30 * time.Second, Unit: UnitKiB,
 		ListenAddress: ":9090", HostRoot: "/env", Kubeconfig: "/env/kubeconfig",
 		HostRootMountPath: "/env/data", RequireHostPathNodeAffinity: true,
-		NodeName: "env-node", DUConcurrency: 6, DUTimeout: 15 * time.Second,
+		NodeName: "env-node", DUConcurrency: 6, DUTimeout: 15 * time.Second, DiscoveryTimeout: 4 * time.Second, MaxStaleAge: 3 * time.Hour,
 	}
 	flags := []string{
 		"--metric-prefix=flag_pvc", "--scrape-interval=1s", "--unit=gib",
 		"--listen-address=:9191", "--host-root=/flags", "--kubeconfig=/flags/kubeconfig",
 		"--host-root-mount-path=/flags/data", "--require-hostpath-node-affinity=false",
 		"--node-name=flag-node", "--du-concurrency=1", "--du-timeout=500ms",
+		"--discovery-timeout=250ms", "--max-stale-age=45m",
 	}
 	commandLine := Config{
 		MetricPrefix: "flag_pvc", ScrapeInterval: time.Second, Unit: UnitGiB,
 		ListenAddress: ":9191", HostRoot: "/flags", Kubeconfig: "/flags/kubeconfig",
 		HostRootMountPath: "/flags/data",
 		NodeName:          "flag-node", DUConcurrency: 1, DUTimeout: 500 * time.Millisecond,
+		DiscoveryTimeout: 250 * time.Millisecond, MaxStaleAge: 45 * time.Minute,
 	}
 	for _, tt := range []struct {
 		name string
@@ -117,6 +121,9 @@ func TestLoadConfigurationPrecedence(t *testing.T) {
 		{"environment", env, nil, environment},
 		{"command line", nil, flags, commandLine},
 		{"command line overrides environment", env, flags, commandLine},
+		{"command line overrides invalid duration environment", map[string]string{
+			"DISCOVERY_TIMEOUT": "", "MAX_STALE_AGE": "invalid",
+		}, flags, commandLine},
 		{"malformed environment falls back to defaults", map[string]string{
 			"SCRAPE_INTERVAL": "invalid", "DU_CONCURRENCY": "invalid", "DU_TIMEOUT": "invalid",
 		}, []string{"--node-name=default-node"}, defaults},
@@ -157,6 +164,16 @@ func TestLoadInvalidConfiguration(t *testing.T) {
 		{name: "invalid timeout syntax", arg: "--du-timeout=soon", want: "for flag -du-timeout:"},
 		{name: "zero timeout", arg: "--du-timeout=0s", want: "du-timeout must be greater than 0"},
 		{name: "negative timeout", env: "DU_TIMEOUT", val: "-1s", want: "du-timeout must be greater than 0"},
+		{name: "invalid discovery timeout flag", arg: "--discovery-timeout=soon", want: "for flag -discovery-timeout:"},
+		{name: "invalid discovery timeout environment", env: "DISCOVERY_TIMEOUT", val: "soon", want: "DISCOVERY_TIMEOUT"},
+		{name: "empty discovery timeout environment", env: "DISCOVERY_TIMEOUT", want: "DISCOVERY_TIMEOUT"},
+		{name: "zero discovery timeout", env: "DISCOVERY_TIMEOUT", val: "0s", want: "discovery-timeout must be greater than 0"},
+		{name: "negative discovery timeout", arg: "--discovery-timeout=-1s", want: "discovery-timeout must be greater than 0"},
+		{name: "invalid stale age flag", arg: "--max-stale-age=soon", want: "for flag -max-stale-age:"},
+		{name: "invalid stale age environment", env: "MAX_STALE_AGE", val: "soon", want: "MAX_STALE_AGE"},
+		{name: "empty stale age environment", env: "MAX_STALE_AGE", want: "MAX_STALE_AGE"},
+		{name: "zero stale age", arg: "--max-stale-age=0s", want: "max-stale-age must be greater than 0"},
+		{name: "negative stale age", env: "MAX_STALE_AGE", val: "-1s", want: "max-stale-age must be greater than 0"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			clearConfigEnv(t)
@@ -186,6 +203,12 @@ func clearConfigEnv(t *testing.T) {
 		"HOST_ROOT_MOUNT_PATH", "REQUIRE_HOSTPATH_NODE_AFFINITY",
 	} {
 		t.Setenv(key, "")
+	}
+	for _, key := range []string{"DISCOVERY_TIMEOUT", "MAX_STALE_AGE"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
