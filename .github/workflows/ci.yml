@@ -11,15 +11,24 @@ on:
 permissions:
   contents: read
 
+env:
+  GOTOOLCHAIN: local
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -37,7 +46,7 @@ jobs:
           tail -n 1 coverage.txt >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unit-test-coverage
           path: |
@@ -53,35 +62,20 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
-      - name: Set up Helm
-        uses: azure/setup-helm@v5
-        with:
-          version: v4.3.3
-
-      - name: Install Kind and kubectl
-        shell: bash
+      - name: Install Helm, Kind and kubectl
         run: |
-          tool_dir="$RUNNER_TEMP/pvc-integration-bin"
-          mkdir -p "$tool_dir"
-          cd "$tool_dir"
-          curl --fail --silent --show-error --location --retry 3 --max-time 90 \
-            https://kind.sigs.k8s.io/dl/v0.31.0/kind-linux-amd64 -o kind
-          curl --fail --silent --show-error --location --retry 3 --max-time 90 \
-            https://dl.k8s.io/release/v1.35.0/bin/linux/amd64/kubectl -o kubectl
-          sha256sum --check <<'CHECKSUMS'
-          eb244cbafcc157dff60cf68693c14c9a75c4e6e6fedaf9cd71c58117cb93e3fa  kind
-          a2e984a18a0c063279d692533031c1eff93a262afcc0afdc517375432d060989  kubectl
-          CHECKSUMS
-          chmod +x kind kubectl
-          echo "$tool_dir" >> "$GITHUB_PATH"
+          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" helm kind kubectl
+          echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
 
       - name: Run Kubernetes integration tests
         env:
@@ -90,7 +84,7 @@ jobs:
 
       - name: Upload integration diagnostics
         if: failure() || cancelled()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kubernetes-integration-logs
           path: ${{ runner.temp }}/pvc-integration-logs
@@ -99,27 +93,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.16.0
+      - name: Install golangci-lint
+        run: |
+          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" golangci-lint
+          echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
+
+      - name: Lint Go
+        run: make lint
 
   helm:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Helm
-        uses: azure/setup-helm@v5
+        run: |
+          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" helm
+          echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
 
       - name: Lint chart
         run: helm lint charts/local-pvc-exporter
@@ -134,32 +137,113 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+      - name: Install GoReleaser and Syft
+        run: |
+          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" goreleaser syft
+          echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        run: bash .github/scripts/setup-buildx.sh
 
-      - name: Run GoReleaser check
-        uses: goreleaser/goreleaser-action@v7
-        with:
-          version: latest
-          args: check
+      - name: Validate GoReleaser configuration
+        run: goreleaser check
 
-      - name: Run GoReleaser snapshot
-        uses: goreleaser/goreleaser-action@v7
+      - name: Build GoReleaser snapshot
+        run: goreleaser release --snapshot --clean
+
+      - name: Export snapshot images and generate image SBOMs
+        run: bash .github/scripts/image-sboms.sh snapshot dist/image-sboms "$RUNNER_TEMP/snapshot-images"
+
+      - name: Upload snapshot SBOMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          version: latest
-          args: release --snapshot --clean
+          name: snapshot-sboms
+          path: |
+            dist/*.spdx.json
+            dist/checksums.txt
+            dist/image-sboms/
+          if-no-files-found: error
+
+      - name: Upload snapshot images for Trivy
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshot-images
+          path: ${{ runner.temp }}/snapshot-images/*.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  container-scan:
+    needs: goreleaser
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Require a successful snapshot
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SNAPSHOT_RESULT: ${{ needs.goreleaser.result }}
+        run: |
+          if [[ "$SNAPSHOT_RESULT" != success ]]; then
+            echo "::error::GoReleaser snapshot finished with $SNAPSHOT_RESULT"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download snapshot images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: snapshot-images
+          path: ${{ runner.temp }}/snapshot-images
+
+      - name: Install Trivy
+        id: trivy
+        run: |
+          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" trivy
+          echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
+
+      - name: Scan AMD64 image
+        run: bash .github/scripts/scan-image.sh "$RUNNER_TEMP/snapshot-images/amd64.tar" "$RUNNER_TEMP/trivy-reports"
+
+      - name: Scan ARM64 image
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        run: bash .github/scripts/scan-image.sh "$RUNNER_TEMP/snapshot-images/arm64.tar" "$RUNNER_TEMP/trivy-reports"
+
+      - name: Upload Trivy reports
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-vulnerability-reports
+          path: ${{ runner.temp }}/trivy-reports/
+          if-no-files-found: error
+
+  workflow-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint and ShellCheck
+        run: |
+          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" actionlint shellcheck
+          echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
+
+      - name: Validate GitHub Actions workflows and scripts
+        run: |
+          actionlint -color
+          shellcheck .github/scripts/*.sh

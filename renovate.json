@@ -3,20 +3,29 @@
   "extends": [
     "config:recommended",
     ":semanticCommits",
-    ":dependencyDashboard"
+    ":dependencyDashboard",
+    "helpers:pinGitHubActionDigests",
+    "docker:pinDigests"
+  ],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/!(integration)/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**"
   ],
   "packageRules": [
     {
-      "matchManagers": ["gomod", "dockerfile"],
+      "matchManagers": ["gomod", "dockerfile", "kubernetes"],
       "labels": ["dependencies"]
     },
     {
-      "matchManagers": ["github-actions"],
-      "labels": ["ci"]
-    },
-    {
-      "matchManagers": ["custom.regex"],
-      "matchDepNames": ["golangci/golangci-lint"],
+      "matchManagers": ["github-actions", "custom.regex"],
       "labels": ["ci"]
     },
     {
@@ -24,16 +33,24 @@
       "matchPackageNames": ["/k8s.io/*/"]
     }
   ],
+  "kubernetes": {
+    "managerFilePatterns": ["/^tests\/integration\/fixtures\/.*\\.yaml$/"]
+  },
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "managerFilePatterns": ["/^\\.github\/scripts\/install-tools\\.sh$/"],
       "matchStrings": [
-        "version: (?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
+        "# renovate: datasource=(?<datasource>github-releases|go) depName=(?<depName>[^\\s]+)\\s+version=(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github\/scripts\/setup-buildx\\.sh$/", "/^tests\/integration\/kind-config\\.yaml$/"],
+      "matchStrings": [
+        "(?:buildkit=|image: )(?<depName>moby\/buildkit|kindest\/node):(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
-      "depNameTemplate": "golangci/golangci-lint",
-      "datasourceTemplate": "github-releases",
-      "extractVersionTemplate": "^v?(?<version>.*)$"
+      "datasourceTemplate": "docker"
     }
   ]
 }

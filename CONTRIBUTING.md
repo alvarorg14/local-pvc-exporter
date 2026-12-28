@@ -78,7 +78,40 @@ Statement coverage from `make cover` with Go 1.27.5 and the race detector. The b
 - Update documentation when behavior or configuration changes.
 - Use conventional commit messages when possible (e.g. `feat:`, `fix:`, `docs:`).
 - Ensure CI passes before requesting review.
-- Add exactly one policy label to your PR: `breaking-change`, `feature`, `enhancement`, `bug`, `dependencies`, `documentation`, `deprecations`, or `ci`.
+- Add exactly one of these policy labels to your PR. Other labels may be used for tracking. The policy labels are `breaking-change`, `feature`, `enhancement`, `bug`, `dependencies`, `documentation`, `deprecations`, and `ci`.
+
+### Required checks on main
+
+| GitHub Actions check | Validation |
+|---|---|
+| `Check labels` | Exactly one pull request policy label |
+| `test` | Module verification, race-enabled Go unit tests, coverage, and build |
+| `lint` | Go linting |
+| `integration` | PVC lifecycle tests in a two-node Kind cluster |
+| `helm` | Chart linting, templating, and packaging |
+| `goreleaser` | Release configuration and snapshot builds of both production images, with binary and image SBOMs |
+| `govulncheck` | Reachable Go vulnerabilities |
+| `container-scan` | Fixable HIGH or CRITICAL vulnerabilities in the AMD64 and ARM64 production images |
+| `workflow-lint` | GitHub Actions workflows and CI shell scripts |
+
+Use the job logs and artifacts to diagnose failures. The `container-scan` check reuses the images produced by `goreleaser`. If the snapshot fails, fix that job before retrying the image scan. See [SECURITY.md](SECURITY.md#ci-and-release-security) for report names and vulnerability handling.
+
+#### GitHub repository settings
+
+1. Run the workflow changes on a pull request targeting `main` so GitHub records the check names. Open **Settings → Rules → Rulesets → Main branch protection** and confirm the ruleset is active and targets the default branch.
+2. Under **Require status checks to pass**, require all nine check names in the table from the **GitHub Actions** integration. Keep **Require branches to be up to date before merging** enabled.
+3. Keep **Require a pull request before merging**, the existing approval settings (one approving review, dismissal of stale reviews, and extra approval for unattributed changes), and squash as the allowed merge method in the ruleset. Keep **Restrict deletions**, **Block force pushes**, and the existing bypass list.
+4. After the new workflow permission declarations are on `main`, verify **Settings → Actions → General → Workflow permissions** uses **Read repository contents and packages permissions**. Keep the setting that allows Actions to create and approve pull requests off. Keep repository auto-merge disabled.
+
+#### Updating pinned dependencies
+
+Resolve each Action SHA from its upstream repository and record the matching release tag in a comment. For a base image update, verify that the digest is the expected multi-platform index and includes Linux AMD64 and ARM64. Update the version markers in `.github/scripts/install-tools.sh` for CI tools. Helm, for example, uses one pin for CI, integration tests, and publishing.
+
+Renovate uses `helpers:pinGitHubActionDigests`, `docker:pinDigests`, and custom regex managers for the tool and image pins that built-in managers do not cover. Validate changes with `renovate-config-validator --no-global --strict renovate.json`. Renovate opens PRs for review and uses the same CI gates.
+
+#### Release assets
+
+A maintainer publishes the GitHub release to trigger the GoReleaser and Helm publishing jobs. GoReleaser ships the binary SBOMs with the binary archives. The workflow catalogs each published image by its platform manifest digest and attaches the image SPDX files and their checksum list to the same release. If that final step fails after publishing, check for missing assets and rerun the failed release job.
 
 ## Reporting issues
 

@@ -243,9 +243,9 @@ If you discover a security vulnerability, please report it via a [private GitHub
 
 See [SECURITY.md](SECURITY.md) for the full security policy.
 
-**Dependency maintenance:** [Renovate](https://docs.renovatebot.com/) opens pull requests for Go modules, Docker base images, and GitHub Actions updates. Install the [Renovate GitHub App](https://github.com/apps/renovate) on this repository to enable it.
+Renovate proposes updates to Go modules, pinned GitHub Actions, CI tools, and Docker image digests. Dependency updates go through the regular pull request review and CI checks. See [CONTRIBUTING.md](CONTRIBUTING.md#required-checks-on-main).
 
-**Vulnerability scanning:** A separate [Vulnerability Scan](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/vuln.yml) workflow runs [`govulncheck`](https://go.dev/security/vuln/) weekly, on demand, and on pull requests (non-blocking) to detect known vulnerabilities in Go dependencies that affect this codebase.
+Go and production image vulnerability scans are part of the merge policy. CI saves the Go and Trivy reports alongside SPDX JSON bills of materials for Linux AMD64 and ARM64. Each release includes checksummed SPDX JSON files for the binaries and the published container images. See [SECURITY.md](SECURITY.md#ci-and-release-security).
 
 ## 📄 License
 

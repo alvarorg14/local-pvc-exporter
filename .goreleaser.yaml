@@ -27,6 +27,19 @@ archives:
   - formats:
       - tar.gz
 
+sboms:
+  - artifacts: binary
+    documents:
+      - "{{ .Binary }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}.spdx.json"
+    args:
+      - "file:${artifact}"
+      - --source-name
+      - "{{ .Binary }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+      - --source-version
+      - "{{ .Version }}"
+      - --output
+      - "spdx-json=${document}"
+
 checksum:
   name_template: checksums.txt
 
