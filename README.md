@@ -49,6 +49,7 @@
 - [Troubleshooting](#-troubleshooting)
 - [Example PromQL](#-example-promql)
 - [Contributing](#-contributing)
+- [Releases](#releases)
 - [Security](#-security)
 - [License](#-license)
 
@@ -82,7 +83,7 @@ Default prefix: `local_pvc` (configurable). Default unit: `bytes`.
 
 | Metric | Description |
 |--------|-------------|
-| `local_pvc_capacity_bytes` | Declared PVC capacity |
+| `local_pvc_capacity_bytes` | Declared capacity on the bound PV |
 | `local_pvc_used_bytes` | Measured used capacity (du-style) |
 | `local_pvc_available_bytes` | Capacity minus used (clamped at 0) |
 | `local_pvc_used_ratio` | Used divided by declared capacity. Zero when capacity is zero and above 1 when usage exceeds capacity. |
@@ -90,14 +91,14 @@ Default prefix: `local_pvc` (configurable). Default unit: `bytes`.
 | `local_pvc_inodes` | Total filesystem inodes (equivalent to `kubelet_volume_stats_inodes`) |
 | `local_pvc_inodes_free` | Free filesystem inodes (equivalent to `kubelet_volume_stats_inodes_free`) |
 | `local_pvc_scrape_duration_seconds` | Last scrape duration |
-| `local_pvc_scrape_errors_total` | Cumulative scrape errors |
-| `local_pvc_last_scrape_timestamp_seconds` | Unix timestamp of last scrape |
+| `local_pvc_scrape_errors_total` | Cumulative scrape errors since process start, exposed as a gauge |
+| `local_pvc_last_scrape_timestamp_seconds` | Unix timestamp of the last scrape with successful volume discovery |
 
-**Labels:** `persistentvolumeclaim`, `namespace`, `persistentvolume`, `storageclass`, `node`, `volume_type`
+**Per-volume labels:** `persistentvolumeclaim`, `namespace`, `persistentvolume`, `storageclass`, `node`, `volume_type`
 
 > **Note:** Inode metrics differ in scope. `local_pvc_inodes` and `local_pvc_inodes_free` are filesystem-level (the whole backing disk for local/hostPath volumes, matching kubelet behavior), while `local_pvc_inodes_used` is a per-PVC du-style count of files and directories inside the volume path and therefore intentionally differs from `kubelet_volume_stats_inodes_used` on k3s and similar setups.
 
-When using non-byte units (`kib`, `mib`, `gib`), the metric suffix changes accordingly (e.g. `local_pvc_used_kib`).
+The scrape metrics are per exporter instance and have no PVC labels. The `capacity`, `used`, and `available` metrics use the configured unit as their suffix, for example `local_pvc_used_kib`.
 
 ## 🚀 Quick Start (Helm)
 
@@ -112,7 +113,7 @@ helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-export
   --create-namespace
 ```
 
-Enable Prometheus Operator scraping:
+To create a ServiceMonitor, install the Prometheus Operator CRDs first:
 
 ```bash
 helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
@@ -122,29 +123,27 @@ helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-export
   --set serviceMonitor.enabled=true
 ```
 
-For local development, install from the chart source:
-
-```bash
-helm install local-pvc-exporter ./charts/local-pvc-exporter \
-  --namespace monitoring \
-  --create-namespace
-```
+For chart values and source testing, see the [Helm chart reference](charts/local-pvc-exporter/README.md).
 
 ## ⚙️ Configuration
+
+Explicit flags take precedence over environment variables.
 
 | Flag / Env | Default | Description |
 |------------|---------|-------------|
 | `--metric-prefix` / `METRIC_PREFIX` | `local_pvc` | Prefix for all metrics |
-| `--scrape-interval` / `SCRAPE_INTERVAL` | `5m` | Interval between PVC scans |
+| `--scrape-interval` / `SCRAPE_INTERVAL` | `5m` | Interval between PVC scans. Minimum `1s`. |
 | `--unit` / `UNIT` | `bytes` | Output unit: `bytes`, `kib`, `mib`, `gib` |
 | `--listen-address` / `LISTEN_ADDRESS` | `:8080` | HTTP listen address |
 | `--host-root` / `HOST_ROOT` | `/host` | Host filesystem mount inside pod |
 | `--node-name` / `NODE_NAME` | *(required)* | Node name (set via downward API in Helm) |
-| `--du-concurrency` / `DU_CONCURRENCY` | `4` | Max concurrent du operations |
+| `--du-concurrency` / `DU_CONCURRENCY` | `4` | Max concurrent du operations. Minimum `1`. |
 | `--du-timeout` / `DU_TIMEOUT` | `10m` | Per-volume du timeout. Must be greater than zero. |
 | `--kubeconfig` / `KUBECONFIG` | *(empty)* | Kubeconfig path (in-cluster if empty) |
 
 ### Helm values
+
+These values enable a ServiceMonitor. The default chart leaves it disabled.
 
 ```yaml
 metricPrefix: local_pvc
@@ -182,13 +181,13 @@ flowchart LR
 
 ![Grafana dashboard showing per-PVC storage metrics](assets/grafana-dashboard.png)
 
-*Per-PVC usage, capacity, and scrape health panels powered by `local_pvc_*` metrics. A ready-to-import Grafana dashboard will be provided soon.*
+*Per-PVC usage, capacity, and scrape health panels powered by `local_pvc_*` metrics.*
 
 </div>
 
 ## 💻 Local Development
 
-Requires Go 1.27.5 or later and [golangci-lint](https://golangci-lint.run/) for linting. Use the version in `go.mod` to match CI and release builds.
+Use the Go version in [`go.mod`](go.mod) and the [CI tool pins](.github/scripts/install-tools.sh).
 
 Run `make help` to list all available targets:
 
@@ -202,7 +201,7 @@ make build
 # Lint (golangci-lint run)
 make lint
 
-# Run locally (requires kubeconfig and NODE_NAME)
+# Run locally against the current kubeconfig
 make run
 ```
 
@@ -239,17 +238,13 @@ Contributions are welcome! Issues and pull requests help make this project bette
 
 ## Releases
 
-Release Drafter refreshes the stable preview draft after merges into `main`. GitHub Actions checks `main` for releasable changes every Monday at 08:15 UTC, and maintainers can also prepare a draft and publish it manually. [GitHub Releases](https://github.com/alvarorg14/local-pvc-exporter/releases) provides Linux AMD64 and ARM64 archives, SHA-256 checksums, and binary and container SPDX SBOMs. Each release also ships a multi-platform container image and a version-matched Helm chart. See [the maintainer release instructions](CONTRIBUTING.md#automated-releases) for eligibility, manual releases, dry runs, and recovery.
+Routine compatible dependency updates merge after required checks and human approval. The Monday release workflow publishes eligible changes. Current automated releases include Linux AMD64 and ARM64 archives, SHA-256 checksums, and binary and container SPDX SBOMs, with a matching image and Helm chart on GHCR. See [GitHub Releases](https://github.com/alvarorg14/local-pvc-exporter/releases) and [the maintenance guide](MAINTENANCE.md).
 
 ## 🔒 Security
 
 If you discover a security vulnerability, please report it via a [private GitHub security advisory](https://github.com/alvarorg14/local-pvc-exporter/security/advisories/new). Do **not** open a public issue.
 
 See [SECURITY.md](SECURITY.md) for the full security policy.
-
-Renovate maintains Go modules, the Go toolchain, pinned GitHub Actions, CI tools, and Docker image digests. Eligible updates are configured for GitHub squash auto-merge after required CI, security checks, and maintainer approval. Runtime updates can ship in the next scheduled release. See [Automated dependency maintenance](CONTRIBUTING.md#automated-dependency-maintenance).
-
-Go and production image vulnerability scans are part of the merge policy. CI saves the Go and Trivy reports alongside SPDX JSON bills of materials for Linux AMD64 and ARM64. Each release includes checksummed SPDX JSON files for the binaries and the published container images. See [SECURITY.md](SECURITY.md#ci-and-release-security).
 
 ## 📄 License
 
