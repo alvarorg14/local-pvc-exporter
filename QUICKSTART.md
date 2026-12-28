@@ -21,6 +21,20 @@ helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-export
   --create-namespace
 ```
 
+## Install a development version or upgrade
+
+Select an exact development version from a successful Development Release run. The matching chart supplies the image tag through its app version. [Development releases](MAINTENANCE.md#development-releases)
+
+```bash
+version=0.0.0-dev.gc43be2b1683d
+helm upgrade --install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
+  --namespace monitoring --create-namespace --version "$version"
+```
+
+For an existing release, review the stored values with `helm get values local-pvc-exporter -n monitoring`. Reuse compatible settings with `--reuse-values` and clear any old explicit image pin with `--set-string image.tag=` so the target chart selects its matching image. Move `--listen-address`, `--host-root`, and `--host-root-mount-path` from `extraArgs` to `listenAddress`, `hostRoot`, and `hostRootMountPath` before upgrading. When enabling settings introduced by the target chart, use `--reset-then-reuse-values` to apply the new chart defaults beneath your previous overrides. Correct invalid values before rollout because the exporter rejects them at startup.
+
+Recent observations survive temporary failures until `maxStaleAge`, and readiness waits for successful discovery. The scrape errors metric is a counter. Use `increase()` or `rate()` for error trends. Verify the rollout and runtime metrics using the steps below. If you roll back to an older version, review separately installed dashboards and rules for newer metric families that the older exporter does not emit.
+
 ## Enable Prometheus Scraping
 
 If the [Prometheus Operator](https://prometheus-operator.dev/) CRDs are installed, enable the ServiceMonitor on the existing release:

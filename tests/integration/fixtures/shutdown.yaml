@@ -1,0 +1,83 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stalled-discovery
+data:
+  hold-open: |
+    #!/bin/sh
+    IFS= read -r request || exit 0
+    printf '%s\n' "$request" >&2
+    cr=$(printf '\r')
+    while IFS= read -r header && [ "$header" != "$cr" ]; do :; done
+    cat >/dev/null
+    echo 'discovery client disconnected' >&2
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: stalled-discovery
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: test-api
+      image: busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+      command: ["nc", "-lk", "-p", "8080", "-e", "/fixture/hold-open"]
+      readinessProbe:
+        tcpSocket:
+          port: 8080
+        periodSeconds: 1
+      volumeMounts:
+        - name: fixture
+          mountPath: /fixture
+          readOnly: true
+  volumes:
+    - name: fixture
+      configMap:
+        name: stalled-discovery
+        defaultMode: 0555
+---
+# exporter
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shutdown-exporter
+data:
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: test-api
+        cluster:
+          server: http://TEST_API_ADDRESS
+    contexts:
+      - name: test-api
+        context:
+          cluster: test-api
+    current-context: test-api
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shutdown-exporter
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  nodeName: WORKER_NODE
+  containers:
+    - name: exporter
+      image: EXPORTER_IMAGE
+      imagePullPolicy: Never
+      args:
+        - --node-name=WORKER_NODE
+        - --kubeconfig=/fixture/kubeconfig
+        - --discovery-timeout=1m
+      ports:
+        - containerPort: 8080
+      volumeMounts:
+        - name: fixture
+          mountPath: /fixture
+          readOnly: true
+  volumes:
+    - name: fixture
+      configMap:
+        name: shutdown-exporter

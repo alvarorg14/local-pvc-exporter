@@ -1,6 +1,6 @@
 VERSION ?= dev
 
-.PHONY: help test test-integration test-monitoring cover build run lint fmt tidy docker helm-lint
+.PHONY: help test test-integration test-monitoring bench cover build run lint fmt tidy docker helm-lint
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*##' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -14,6 +14,12 @@ test-integration: ## Run the exporter lifecycle tests in an ephemeral Kind clust
 test-monitoring: ## Validate Helm monitoring resources, Grafana queries, and alert rules
 	go test -tags=monitoring -count=1 ./tests/monitoring
 	go test -tags=integration -count=1 -run 'TestChart|TestCollectorDurationRendering' ./tests/integration
+
+BENCH_COUNT ?= 3
+BENCH_TIME ?= 1s
+
+bench: ## Benchmark discovery, directory measurement, collection, and metric gathering
+	go test ./internal/discovery ./internal/diskusage ./internal/collector -run '^$$' -bench . -benchmem -count=$(BENCH_COUNT) -benchtime=$(BENCH_TIME)
 
 cover: ## Run tests with coverage profile
 	go test -race -coverprofile=coverage.out ./...

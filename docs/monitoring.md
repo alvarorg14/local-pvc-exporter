@@ -149,6 +149,8 @@ rule_files:
 
 Validate the configuration with `promtool check config` and use your existing Prometheus reload mechanism. Check the rules in the Prometheus **Rules** page. This workflow needs no Kubernetes access.
 
+For a disposable Kind and Prometheus test of the packaged dashboards, label configurations and rendered alert rules, use the [release-readiness smoke tests](../CONTRIBUTING.md#release-readiness-smoke-tests). A dashboard’s freshness queries use the exported observation timestamp values. Prometheus assigns independent sample timestamps on every successful HTTP scrape, including when the exporter serves retained observations.
+
 ## Alert troubleshooting
 
 | Alerts | What to check |

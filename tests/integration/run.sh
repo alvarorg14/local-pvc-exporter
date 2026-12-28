@@ -3,6 +3,34 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
+usage() {
+    echo "Usage: $0 [--published VERSION [PREVIOUS_STABLE_VERSION] | --monitoring VERSION]" >&2
+    exit 2
+}
+mode=${1:-lifecycle}
+case $mode in
+    lifecycle) (( $# == 0 )) || usage ;;
+    --published) (( $# == 2 || $# == 3 )) || usage ;;
+    --monitoring) (( $# == 2 )) || usage ;;
+    *) usage ;;
+esac
+export INTEGRATION_PUBLISHED_VERSION=${2:-}
+export INTEGRATION_PREVIOUS_VERSION=${3:-}
+for version in "$INTEGRATION_PUBLISHED_VERSION" "$INTEGRATION_PREVIOUS_VERSION"; do
+    if [[ -n $version && ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
+        echo "Expected an exact chart version, got $version" >&2
+        exit 2
+    fi
+done
+if (( $# >= 2 )) && [[ -z $INTEGRATION_PUBLISHED_VERSION ]]; then
+    usage
+fi
+if [[ $mode == --monitoring ]]; then
+    for tool in prometheus promtool python3; do
+        command -v "$tool" >/dev/null || { echo "Monitoring smoke requires $tool on PATH" >&2; exit 1; }
+    done
+fi
+
 for tool in docker go helm kind kubectl; do
     if ! command -v "$tool" >/dev/null; then
         echo "Integration tests require $tool on PATH" >&2
@@ -68,8 +96,17 @@ trap 'exit 143' TERM
 # Retain a partially created cluster until the EXIT trap gathers its logs.
 kind create cluster --name "$cluster" --config tests/integration/kind-config.yaml \
     --kubeconfig "$KUBECONFIG" --wait 3m --retain
-docker build --build-arg VERSION=integration -t "$image" .
-kind load docker-image "$image" --name "$cluster"
+if [[ -z $INTEGRATION_PUBLISHED_VERSION ]]; then
+    docker build --build-arg VERSION=integration -t "$image" .
+    kind load docker-image "$image" --name "$cluster"
+else
+    export INTEGRATION_CHART_DIR="$work_dir"
+    chart=oci://ghcr.io/alvarorg14/charts/local-pvc-exporter
+    helm pull "$chart" --version "$INTEGRATION_PUBLISHED_VERSION" --destination "$work_dir"
+    if [[ -n $INTEGRATION_PREVIOUS_VERSION ]]; then
+        helm pull "$chart" --version "$INTEGRATION_PREVIOUS_VERSION" --destination "$work_dir"
+    fi
+fi
 
 # Both Node objects match the first local affinity expression. Only the worker
 # matches the second. The hostPath and both local paths exist on both nodes.
@@ -81,6 +118,15 @@ done
 docker exec "$INTEGRATION_WORKER" mkdir -p /var/local/local-pvc-exporter-integration/legacy
 # Give the legacy PVC a distinct filesystem on the same worker as the shared pair.
 docker exec "$INTEGRATION_WORKER" mount -t tmpfs -o size=32m tmpfs /var/local/local-pvc-exporter-integration/legacy
+
+if [[ $mode == --monitoring ]]; then
+    python3 tests/integration/prometheus_smoke.py
+    exit
+fi
+if [[ $mode == --published ]]; then
+    go test -tags=integration -count=1 -timeout=8m -v -run '^TestPublishedReadiness$' ./tests/integration
+    exit
+fi
 
 helm install "$release" charts/local-pvc-exporter --namespace "$namespace" --create-namespace \
     --set-string fullnameOverride="$release" \

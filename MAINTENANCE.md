@@ -95,7 +95,7 @@ The default-branch ruleset requires these ten statuses from GitHub Actions:
 |---|---|
 | `Check labels` | Exactly one [PR policy label](CONTRIBUTING.md#pull-requests). |
 | `test` | Module verification, race-enabled tests, coverage, and build. |
-| `integration` | Two-node Kind tests for PVC discovery, writes, metric updates, and claim deletion. |
+| `integration` | Two-node Kind tests for PVC discovery, usage, retention and expiration, process restart, and volume replacement and deletion. |
 | `lint` | golangci-lint. |
 | `helm` | Chart lint, template, and package, plus Grafana query and rendered Prometheus rule validation using pinned promtool. |
 | `goreleaser` | Multi-platform builder and snapshot, Linux AMD64 and ARM64 archives and images, and Syft SPDX SBOMs. |
@@ -239,7 +239,7 @@ helm show chart "$downloads/local-pvc-exporter-$version.tgz"
 helm template smoke "$downloads/local-pvc-exporter-$version.tgz" | grep -F "image: \"ghcr.io/$repo:$version\""
 ```
 
-In a disposable two-node Kind cluster, use the [integration configuration](tests/integration/kind-config.yaml) and a temporary kubeconfig. Use the [integration runner](tests/integration/run.sh) as the setup reference for the fixture directories and node variables. Skip the local Docker build and image load. Install the published OCI chart in `pvc-integration` with release and fullname `pvc-exporter`, `scrapeInterval=2s`, and `duTimeout=15s`, using the chart's default image. Wait for both DaemonSet pods to be ready and run `go test -tags=integration -count=1 -timeout=10m -v ./tests/integration`. The suite checks node-specific discovery and reads `/metrics` after PVC writes and deletion. Confirm the pod image IDs point to the published image, uninstall with `helm uninstall pvc-exporter -n pvc-integration`, verify the DaemonSet and pods are removed, then delete the temporary cluster.
+Run `bash tests/integration/run.sh --published "$version"` to install the downloaded package and its default image in disposable Kind. The runner checks metrics on both nodes and uninstalls the release. For the upgrade, rollback and live monitoring procedures, see [release-readiness smoke tests](CONTRIBUTING.md#release-readiness-smoke-tests). Compare the chart archive SHA-256 from the bundle with the downloaded file. Compare the OCI manifest digest separately with the registry or publish job summary.
 
 ### Verify the rollout after merging the development workflow
 
