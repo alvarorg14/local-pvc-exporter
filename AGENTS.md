@@ -132,7 +132,7 @@ Runs on every pull request targeting `main` and every push to `main`.
 
 ### Vulnerability scanning (`.github/workflows/vuln.yml`)
 
-The required `govulncheck` check uses the Go version from `go.mod` and fails on reachable vulnerabilities or scan errors. It publishes the scan output as a CI artifact.
+The required `govulncheck` check uses the Go version from `go.mod` and fails on reachable vulnerabilities or scan errors. It publishes the scan output as a CI artifact. CI and the vulnerability workflow can both be called with the exact release SHA.
 
 | Trigger | Purpose |
 |---------|---------|
@@ -153,15 +153,14 @@ Pull requests must carry **exactly one** policy label.
 
 The active `Main branch protection` ruleset should require `Check labels`, the seven CI jobs, and `govulncheck`, with branch synchronization and existing approval safeguards enabled. See [CONTRIBUTING.md](CONTRIBUTING.md#required-checks-on-main) for the exact check contexts and repository settings.
 
-### Release (`.github/workflows/release.yml`)
+### Release automation
 
-Publishing a GitHub Release triggers these jobs.
+- `.github/workflows/auto-release.yml` queues draft refreshes after pushes to `main` alongside weekly releases on Mondays at 08:15 UTC and manual dispatches. It refreshes the untagged stable draft while no release is reserved. The planner compares shipped paths against the latest published stable version. Keep its path rules in sync with the major and minor predicates in the Release Drafter template.
+- `.github/workflows/release-drafter.yml` calculates the version and notes for the selected SHA in read-only mode. `.github/workflows/release.yml` calls CI and the Go vulnerability scan with that SHA, then validates and saves the release bundle. Dry runs end at bundle preparation.
+- GoReleaser builds the Linux AMD64 and ARM64 tarballs, SHA-256 checksums, SPDX SBOMs, and distroless images. The release workflow assembles the scanned images into an OCI index, generates image SBOMs for their platform manifest digests, and validates the version-matched Helm package.
+- Live releases stage an exact tag and GitHub draft, verify the assets and GHCR packages, promote stable floating tags, and finalize the GitHub release. A manual prepare-only run leaves final publication to the maintainer. The annotated tag records the original Actions bundle for safe recovery. GitHub and package writes are scoped to jobs that update drafts or publish artifacts.
 
-- GoReleaser builds Linux AMD64 and ARM64 binaries, publishes their SBOMs and checksums, and pushes the multi-platform `ghcr.io/alvarorg14/local-pvc-exporter` image. Syft catalogs the two published platform manifests by digest and the workflow attaches the resulting SPDX files and their checksums to the GitHub Release.
-- The Helm job packages and pushes the chart to `oci://ghcr.io/alvarorg14/charts`.
-- Workflows declare read-only permissions. Release Drafter can write release drafts on `main`. Only the publishing jobs can write packages. CI checkouts disable credential persistence and PR jobs run without publishing credentials.
-
-See [SECURITY.md](SECURITY.md#ci-and-release-security) for report handling and vulnerability policy.
+See [CONTRIBUTING.md](CONTRIBUTING.md#automated-releases) for manual releases and recovery and [SECURITY.md](SECURITY.md#ci-and-release-security) for report handling and vulnerability policy.
 
 ## Quality Assurance Requirements
 

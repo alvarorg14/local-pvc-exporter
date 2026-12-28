@@ -109,9 +109,53 @@ Resolve each Action SHA from its upstream repository and record the matching rel
 
 Renovate uses `helpers:pinGitHubActionDigests`, `docker:pinDigests`, and custom regex managers for the tool and image pins that built-in managers do not cover. Validate changes with `renovate-config-validator --no-global --strict renovate.json`. Renovate opens PRs for review and uses the same CI gates.
 
-#### Release assets
+## Automated releases
 
-A maintainer publishes the GitHub release to trigger the GoReleaser and Helm publishing jobs. GoReleaser ships the binary SBOMs with the binary archives. The workflow catalogs each published image by its platform manifest digest and attaches the image SPDX files and their checksum list to the same release. If that final step fails after publishing, check for missing assets and rerun the failed release job.
+The [Automated Release workflow](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/auto-release.yml) runs every Monday at 08:15 UTC. It compares the selected `main` commit with the highest published stable version and evaluates the net changes across the entire range. Go application code, `go.mod` and `go.sum`, the Dockerfiles and GoReleaser configuration, and functional Helm chart files can trigger a release. Documentation, tests, linter settings, routine CI changes, and repository metadata can appear in the notes for a release with eligible changes.
+
+Each merge into `main` refreshes the stable preview draft under **Releases**. Release Drafter generates the version and pull request notes for the exact commit. The largest applicable increment wins. An active release reserves its draft at a specific commit until publication. The Monday run can finish a reserved release using its original validated bundle.
+
+| Increment | Changes |
+|-----------|---------|
+| Major | Breaking changes |
+| Minor | Features, enhancements, and deprecations |
+| Patch | Bug and security fixes, runtime dependency and toolchain updates, and other eligible changes |
+
+The same CI and vulnerability workflows run again for the selected SHA. GoReleaser builds the exact-version archives and images in snapshot mode. Trivy scans both platform images before the workflow assembles the registry image index from those builds. The workflow packages and lints the chart with the release version as both its chart and application version. It validates the chart's rendered image and calculates binary and image SBOM checksums. The production tag and GitHub release are then staged, and the workflow verifies the uploaded assets, GHCR image, and Helm chart before moving floating image tags and publishing the GitHub release.
+
+Stable releases ship `X.Y.Z`, `X.Y`, and `latest` image tags. Prereleases ship their exact `X.Y.Z-rc.N` tag. The image goes to `ghcr.io/alvarorg14/local-pvc-exporter` and the chart to `oci://ghcr.io/alvarorg14/charts/local-pvc-exporter`. The GitHub release carries the Linux AMD64 and ARM64 tarballs, checksums, and SPDX SBOMs.
+
+### Manual releases and dry runs
+
+Run **Automated Release** from the **Actions** tab on `main`, or use the GitHub CLI. A manual run defaults to a dry run. The job summary and release bundle include the proposed version, tags, release notes, packages, and checksums. Dry runs use read-only jobs and stop before staging.
+
+```bash
+gh workflow run auto-release.yml --ref main -f dry_run=true
+```
+
+To publish from the **Releases** tab yourself, run **Automated Release** on `main` with `dry_run=false` and `prepare_only=true`. Wait for the run summary to confirm that the draft is ready, then open it and click **Publish release**. The workflow has already uploaded the GitHub assets, verified the image and Helm chart, and promoted the stable image tags at that point.
+
+```bash
+gh workflow run auto-release.yml --ref main -f dry_run=false -f prepare_only=true
+```
+
+For an expedited security patch, dispatch a live run after the fix merges to `main`. Leave `version` empty to use Release Drafter's result. An exact version is accepted without the `v` prefix or build metadata. An explicit version or `force=true` permits a release even when the shipped files are unchanged.
+
+```bash
+gh workflow run auto-release.yml --ref main -f dry_run=false
+gh workflow run auto-release.yml --ref main -f dry_run=true -f version=0.4.0-rc.0
+```
+
+GitHub can disable scheduled workflows after 60 days without activity in a public repository. Open **Actions → Automated Release → Enable workflow**, or run `gh workflow enable auto-release.yml`. A dry run after re-enabling verifies the next proposal. [GitHub's workflow enablement instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows).
+
+### Recovering a partial release
+
+The workflow serializes release runs. Review the failing job, its validation reports, and the staged release before retrying. An exact GHCR image tag or chart may already be visible while the GitHub release remains a draft.
+
+1. Choose **Re-run failed jobs** on the original Actions run. Its jobs reuse the original version, SHA, and validated bundle. A versioned artifact with a matching digest is reused. A digest mismatch stops publication for investigation.
+2. If a new run is necessary, dispatch with the staged `version` and `dry_run=false`. The annotated release tag records the original SHA and bundle. The workflow verifies the SHA on `main`, reruns the gates, and retrieves the original bundle from the previous Actions run. Release bundles are retained for 30 days.
+3. If an upload failed with a GitHub `starter` asset, verify it is an incomplete placeholder on the draft, remove that placeholder, and retry. If the original bundle has expired or any existing digest differs, investigate the exact tags, draft assets, and run logs before proceeding. Preserve the published artifacts and recover the original bundle to resume.
+4. If the registry update was interrupted between stable floating tags, retry the same release. The workflow verifies the exact artifacts again and updates the remaining floating tag while the GitHub release is still a draft. A newer stable release takes precedence over an older retry.
 
 ## Reporting issues
 

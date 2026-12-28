@@ -72,7 +72,7 @@ When deploying local-pvc-exporter:
 - Triaging a failed security check starts with the job log and its report. Apply the relevant Go, module, or base image update and rerun the checks. For scanner or registry errors, resolve the operational failure and rerun the job before merging.
 - For vulnerabilities without a fix, assess the impact, track remediation privately when appropriate, and watch upstream for an update. A maintainer considering an exception must document the affected artifact and platform, evidence, mitigation, owner, expiration date, and review schedule. The current workflow has no vulnerability exceptions. Review open exceptions at least monthly and retire them when a fix becomes available.
 
-Workflows declare read-only permissions by default. Pull requests run without persisted checkout credentials or publication permissions. Release Drafter can write release drafts on pushes to `main`. On manually published releases, the binary and image job can write GitHub Release assets and GHCR images, and the chart job can write GHCR packages.
+Workflows declare read-only permissions by default. Pull requests run without persisted checkout credentials or publication permissions. Scheduled and manual release runs repeat the CI and vulnerability checks for the exact `main` commit. Release Drafter resolves versions and notes with a read-only token. The draft update and live publication jobs use `GITHUB_TOKEN` with repository write access for updating, staging, and finalizing the release or package write access for the GHCR image and chart. Every dry-run job uses read-only permissions.
 
 External Actions use verified upstream commit SHAs with version comments. Docker base images and the Dockerfile frontend use tags with immutable digests. CI tools use explicit versions and verify downloaded archives against upstream SHA-256 checksums or release asset digests. Go verifies the pinned `govulncheck` module through its checksum database.
 
@@ -90,11 +90,7 @@ The [repository settings](CONTRIBUTING.md#required-checks-on-main) define which 
 
 ### Security Updates
 
-Security updates will be:
-
-- Released as patch versions (e.g., 0.2.2, 0.2.3)
-- Announced via GitHub releases
-- Tagged with `security` label where applicable
+Security fixes normally receive a patch version. Use the `bug` policy label for a code fix or `dependencies` for a runtime dependency update. After the fix merges to `main`, a maintainer can dispatch a live run of **Automated Release** to expedite publication through the usual gates. Coordinate announcement and disclosure through the advisory and finalized GitHub Release. See [the manual release procedure](CONTRIBUTING.md#manual-releases-and-dry-runs).
 
 ### Responsible Disclosure Timeline
 

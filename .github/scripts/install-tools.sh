@@ -23,7 +23,7 @@ install_release() (
   cd "$temp"
 
   if [[ "$checksums" == https://api.github.com/* ]]; then
-    # ShellCheck publishes asset digests in the GitHub release API.
+    # Some tools publish asset digests in the GitHub release API.
     download "$checksums" release.json
     jq -er --arg asset "$asset" '
       .assets[] | select(.name == $asset) | .digest |
@@ -94,6 +94,12 @@ for tool in "$@"; do
       # renovate: datasource=github-releases depName=kubernetes/kubernetes
       version=v1.35.0
       install_release "https://dl.k8s.io/release/$version/bin/linux/amd64" kubectl kubectl.sha256 "$tool"
+      ;;
+    regctl)
+      # renovate: datasource=github-releases depName=regclient/regclient
+      version=v0.12.1
+      install_release "https://github.com/regclient/regclient/releases/download/$version" \
+        regctl-linux-amd64 "https://api.github.com/repos/regclient/regclient/releases/tags/$version" "$tool"
       ;;
     shellcheck)
       # renovate: datasource=github-releases depName=koalaman/shellcheck

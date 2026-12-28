@@ -10,7 +10,7 @@
 
 [![CI](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/ci.yml/badge.svg)](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/ci.yml)
 [![Vulnerability Scan](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/vuln.yml/badge.svg)](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/vuln.yml)
-[![Release](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/release.yml/badge.svg)](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/release.yml)
+[![Release](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/auto-release.yml/badge.svg)](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/auto-release.yml)
 [![Latest Release](https://img.shields.io/github/v/release/alvarorg14/local-pvc-exporter)](https://github.com/alvarorg14/local-pvc-exporter/releases)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/alvarorg14/local-pvc-exporter)](https://github.com/alvarorg14/local-pvc-exporter/blob/main/go.mod)
 [![Go Report Card](https://img.shields.io/badge/Go_Report_Card-view-00ADD8?logo=go&logoColor=white)](https://goreportcard.com/report/github.com/alvarorg14/local-pvc-exporter)
@@ -103,7 +103,7 @@ When using non-byte units (`kib`, `mib`, `gib`), the metric suffix changes accor
 
 > **New here?** See [QUICKSTART.md](QUICKSTART.md) for a step-by-step get-running guide.
 
-Container images are published to `ghcr.io/alvarorg14/local-pvc-exporter` on release (tags: `vX.Y.Z`, `X.Y`, `latest`). The Helm chart is published to `oci://ghcr.io/alvarorg14/charts/local-pvc-exporter` and uses this image by default.
+The Helm chart at `oci://ghcr.io/alvarorg14/charts/local-pvc-exporter` uses the image at `ghcr.io/alvarorg14/local-pvc-exporter` with the same exact version. Stable images have `X.Y.Z`, `X.Y`, and `latest` tags. Prerelease images use their exact tag, such as `X.Y.Z-rc.0`.
 
 ```bash
 helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
@@ -236,6 +236,10 @@ Contributions are welcome! Issues and pull requests help make this project bette
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow
 - Follow our [Code of Conduct](CODE_OF_CONDUCT.md)
 - See [AGENTS.md](AGENTS.md) if you're an AI assistant or want deeper architecture context
+
+## Releases
+
+Release Drafter refreshes the stable preview draft after merges into `main`. GitHub Actions checks `main` for releasable changes every Monday at 08:15 UTC, and maintainers can also prepare a draft and publish it manually. [GitHub Releases](https://github.com/alvarorg14/local-pvc-exporter/releases) provides Linux AMD64 and ARM64 archives, SHA-256 checksums, and binary and container SPDX SBOMs. Each release also ships a multi-platform container image and a version-matched Helm chart. See [the maintainer release instructions](CONTRIBUTING.md#automated-releases) for eligibility, manual releases, dry runs, and recovery.
 
 ## 🔒 Security
 

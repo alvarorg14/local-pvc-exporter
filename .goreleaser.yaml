@@ -4,7 +4,7 @@ project_name: local-pvc-exporter
 
 before:
   hooks:
-    - go mod tidy
+    - go mod tidy -diff
 
 builds:
   - id: local-pvc-exporter
@@ -17,6 +17,7 @@ builds:
     goarch:
       - amd64
       - arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
     flags:
       - -trimpath
     ldflags:
@@ -44,27 +45,28 @@ checksum:
   name_template: checksums.txt
 
 snapshot:
-  version_template: "{{ incpatch .Version }}-next"
+  # An explicit version builds the release payload without using a Git tag or registry credentials.
+  version_template: '{{ with index .Env "RELEASE_VERSION" }}{{ . }}{{ else }}{{ incpatch .Version }}-next{{ end }}'
 
 changelog:
   disable: true
 
 release:
-  mode: keep-existing
-  prerelease: auto
+  disable: true
 
 dockers_v2:
   - images:
       - ghcr.io/alvarorg14/local-pvc-exporter
     tags:
       - "{{ .Version }}"
-      - "{{ .Major }}.{{ .Minor }}"
-      - latest
     platforms:
       - linux/amd64
       - linux/arm64
     dockerfile: Dockerfile.goreleaser
     labels:
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.source: https://github.com/alvarorg14/local-pvc-exporter
       org.opencontainers.image.title: local-pvc-exporter
       org.opencontainers.image.description: Prometheus exporter for hostPath and local PV capacity metrics per PVC
     annotations:
@@ -72,4 +74,4 @@ dockers_v2:
       org.opencontainers.image.source: https://github.com/alvarorg14/local-pvc-exporter
       org.opencontainers.image.version: "{{ .Version }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
-      org.opencontainers.image.created: "{{ .Date }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
