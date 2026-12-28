@@ -86,7 +86,7 @@ for tool in "$@"; do
       ;;
     kind)
       # renovate: datasource=github-releases depName=kubernetes-sigs/kind
-      version=v0.31.0
+      version=v0.33.0
       install_release "https://github.com/kubernetes-sigs/kind/releases/download/$version" \
         kind-linux-amd64 kind-linux-amd64.sha256sum "$tool"
       ;;
