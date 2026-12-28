@@ -93,25 +93,55 @@ Statement coverage from `make cover` with Go 1.27.5 and the race detector. The b
 | `govulncheck` | Reachable Go vulnerabilities |
 | `container-scan` | Fixable HIGH or CRITICAL vulnerabilities in the AMD64 and ARM64 production images |
 | `workflow-lint` | GitHub Actions workflows and CI shell scripts |
+| `Renovate merge eligibility` | Protected-base evaluation of the current pull request head and its path to merge. Activate this required status after the workflow is on `main`. |
 
 Use the job logs and artifacts to diagnose failures. The `container-scan` check reuses the images produced by `goreleaser`. If the snapshot fails, fix that job before retrying the image scan. See [SECURITY.md](SECURITY.md#ci-and-release-security) for report names and vulnerability handling.
 
 #### GitHub repository settings
 
 1. Run the workflow changes on a pull request targeting `main` so GitHub records the check names. Open **Settings → Rules → Rulesets → Main branch protection** and confirm the ruleset is active and targets the default branch.
-2. Under **Require status checks to pass**, require all nine check names in the table from the **GitHub Actions** integration. Keep **Require branches to be up to date before merging** enabled.
-3. Keep **Require a pull request before merging**, the existing approval settings (one approving review, dismissal of stale reviews, and extra approval for unattributed changes), and squash as the allowed merge method in the ruleset. Keep **Restrict deletions**, **Block force pushes**, and the existing bypass list.
-4. After the new workflow permission declarations are on `main`, verify **Settings → Actions → General → Workflow permissions** uses **Read repository contents and packages permissions**. Keep the setting that allows Actions to create and approve pull requests off. Keep repository auto-merge disabled.
+2. Keep the nine existing statuses required from **GitHub Actions**. Once **Renovate Policy** is on `main`, rebase an open pull request or open a fresh one. Confirm `Renovate merge eligibility` is published on its head SHA, then add it to the same ruleset as a required status from **GitHub Actions**. Keep **Require branches to be up to date before merging** enabled.
+3. Keep **Require a pull request before merging**, one approving review, dismissal of stale reviews, extra approval for unattributed changes, and squash as the allowed merge method. Keep **Restrict deletions**, **Block force pushes**, and the existing bypass list. Leave Renovate outside the bypass list.
+4. In **Settings → General → Pull Requests**, enable **Allow auto-merge**, **Allow squash merging**, and **Automatically delete head branches**. In **Settings → Actions → General → Workflow permissions**, keep the default token read-only and the option allowing Actions to create and approve pull requests off.
 
-#### Updating pinned dependencies
+## Automated dependency maintenance
 
-Resolve each Action SHA from its upstream repository and record the matching release tag in a comment. For a base image update, verify that the digest is the expected multi-platform index and includes Linux AMD64 and ARM64. Update the version markers in `.github/scripts/install-tools.sh` for CI tools. Helm, for example, uses one pin for CI, integration tests, and publishing.
+Mend Renovate opens dependency pull requests and tracks pending and blocked updates in its [Dependency Dashboard](https://github.com/alvarorg14/local-pvc-exporter/issues?q=is%3Aissue+%22Dependency+Dashboard%22). Regular branch creation runs Monday through Friday from 00:00 to 06:00 UTC, with at most five ordinary branches and pull requests at a time and two new PRs per hour. Renovate keeps existing branches current when they fall behind `main`. GitHub queues eligible PRs for squash merge and waits for branch synchronization, all required checks, and human approval.
 
-Renovate uses `helpers:pinGitHubActionDigests`, `docker:pinDigests`, and custom regex managers for the tool and image pins that built-in managers do not cover. Validate changes with `renovate-config-validator --no-global --strict renovate.json`. Renovate opens PRs for review and uses the same CI gates.
+| Updates Renovate may queue | Observation period and scope |
+|---|---|
+| Direct Go module patches | Three days. A module PR may carry up to five compatible indirect patch changes to maintain the module graph. |
+| `github.com/prometheus/client_golang` stable minor updates | Seven days. |
+| Kubernetes client patches | Three days. `k8s.io/api`, `k8s.io/apimachinery`, and `k8s.io/client-go` move together. |
+| Go toolchain patches | Three days for both the `go.mod` directive and the pinned Alpine builder tag. The new versions must match. |
+| Alpine Go builder digest refreshes | Three days using the Docker Hub tag timestamp. |
+| Distroless runtime digest refreshes | Both Dockerfiles move to the same digest of the existing `nonroot` tag. GCR has no suitable digest timestamp in Renovate, so this exact pin has a digest-only exception. Both production images must pass the container scan. |
+| Lint tool patches | Three days for actionlint, ShellCheck, and golangci-lint. |
+| Stable actionlint and golangci-lint minor updates | Seven days. |
+
+Version updates in the table require a known publication timestamp. If Renovate holds an update because its timestamp is missing, verify the upstream release and handle it through a reviewed PR. Grouped updates use the age policy for each member and qualify only when every member is eligible. Standalone indirect updates require a request from the dashboard or a security alert. Lock-file maintenance, large transitive changes, pre-1.0 minor updates, major upgrades, and unrelated or unclassified updates require manual review. Kubernetes and Go toolchain minor and major updates still have to keep their respective versions aligned.
+
+GitHub Actions, the Dockerfile frontend, and tools used for publication or security validation require manual review. This includes shared tools such as Helm, Buildx, BuildKit, GoReleaser, regctl, and Syft. CI evaluates the same Go version for tests, GoReleaser, and `govulncheck`. It checks module consistency and builds the Dockerfile for both target platforms in addition to scanning both GoReleaser images.
+
+### Trusted checks and rollout
+
+The **Renovate Policy** workflow uses `pull_request_target` to run the policy from the protected base. It checks the App's GitHub bot account ID, the source repository ID, and the GitHub-verified Renovate commit. It reads the exact head as Git data and checks which pins, dependency versions, and files changed. Ineligible PRs use the manual review path. An ineligible Renovate PR with auto-merge enabled gets a failing status until auto-merge is disabled or its scope is corrected.
+
+GitHub requires the same human approval for all PRs in this personal repository. Organization-level rulesets can bind a required workflow to a trusted source. A required status from GitHub Actions on this repository cannot independently bind it to a specific workflow. Keep the global review rule in place. After the status is required, use a real eligible Renovate PR to verify it on the current head, confirm that missing approval or incomplete checks block the merge, and confirm GitHub performs the squash merge once the maintainer approves. Then run the release dry run against the resulting `main`. [GitHub ruleset capabilities](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets).
+
+### Failures, pause, and recovery
+
+- Keep failed PRs open and inspect the failing job and uploaded reports. Fix the issue through a reviewed PR if it requires application code changes, an incompatible upgrade, or a change to the workflow or security policy.
+- For a stale or conflicted Renovate branch, use the PR's rebase/retry checkbox. If it continues to conflict, coordinate the updates in a maintainer PR. Track blocked or suppressed updates on the Dependency Dashboard and check the [Mend job log](https://developer.mend.io/github/alvarorg14/local-pvc-exporter) for config or extraction errors.
+- To pause merging, turn off **Allow auto-merge** and disable auto-merge on queued PRs. For a policy pause while keeping native auto-merge available to maintainers, add a final package rule with `"matchPackageNames": ["*"]` and `"automerge": false`, and cancel queued Renovate merges. Resume by removing the pause rule, validating the config, and re-enabling the repository setting if it was turned off.
+- Run `renovate-config-validator --no-global --strict renovate.json` before changing the policy. CI uses the pinned official validator. Resolve Action pins from the upstream repo, retaining the release comment. Verify image index digests for AMD64 and ARM64. Update tool pins beside their Renovate comments.
+- See [SECURITY.md](SECURITY.md#ci-and-release-security) for advisory handling and [release recovery](#recovering-a-partial-release) for a failed or partial publication.
 
 ## Automated releases
 
 The [Automated Release workflow](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/auto-release.yml) runs every Monday at 08:15 UTC. It compares the selected `main` commit with the highest published stable version and evaluates the net changes across the entire range. Go application code, `go.mod` and `go.sum`, the Dockerfiles and GoReleaser configuration, and functional Helm chart files can trigger a release. Documentation, tests, linter settings, routine CI changes, and repository metadata can appear in the notes for a release with eligible changes.
+
+Merged runtime module updates, Go toolchain updates, and production image digest changes are bundled into the next applicable release. Release Drafter includes dependency PR titles and numbers under **Updated Dependencies**. Renovate policy changes and lint tool updates alone do not trigger publication.
 
 Each merge into `main` refreshes the stable preview draft under **Releases**. Release Drafter generates the version and pull request notes for the exact commit. The largest applicable increment wins. An active release reserves its draft at a specific commit until publication. The Monday run can finish a reserved release using its original validated bundle.
 

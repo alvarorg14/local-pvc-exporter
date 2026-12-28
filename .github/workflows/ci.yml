@@ -43,7 +43,10 @@ jobs:
           cache: true
 
       - name: Verify dependencies
-        run: go mod verify
+        run: |
+          python3 .github/scripts/dependency-policy.py alignment
+          go mod verify
+          go mod tidy -diff
 
       - name: Run tests
         run: make cover
@@ -169,6 +172,9 @@ jobs:
       - name: Set up Docker Buildx
         run: bash .github/scripts/setup-buildx.sh
 
+      - name: Validate the Dockerfile builder on both platforms
+        run: docker buildx build --platform linux/amd64,linux/arm64 --output=type=cacheonly .
+
       - name: Validate GoReleaser configuration
         run: goreleaser check
 
@@ -280,3 +286,15 @@ jobs:
           actionlint -color
           shellcheck .github/scripts/*.sh tests/release/*.sh
           bash tests/release/plan.sh
+          python3 tests/renovate-policy.py
+
+      - name: Set up Node.js for the Renovate validator
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.23.0'
+          package-manager-cache: false
+
+      - name: Validate Renovate configuration
+        run: |
+          # renovate: datasource=npm depName=renovate
+          npm exec --yes --package renovate@45.57.0 -- renovate-config-validator --no-global --strict renovate.json

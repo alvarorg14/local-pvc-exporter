@@ -247,7 +247,7 @@ If you discover a security vulnerability, please report it via a [private GitHub
 
 See [SECURITY.md](SECURITY.md) for the full security policy.
 
-Renovate proposes updates to Go modules, pinned GitHub Actions, CI tools, and Docker image digests. Dependency updates go through the regular pull request review and CI checks. See [CONTRIBUTING.md](CONTRIBUTING.md#required-checks-on-main).
+Renovate maintains Go modules, the Go toolchain, pinned GitHub Actions, CI tools, and Docker image digests. Eligible updates are configured for GitHub squash auto-merge after required CI, security checks, and maintainer approval. Runtime updates can ship in the next scheduled release. See [Automated dependency maintenance](CONTRIBUTING.md#automated-dependency-maintenance).
 
 Go and production image vulnerability scans are part of the merge policy. CI saves the Go and Trivy reports alongside SPDX JSON bills of materials for Linux AMD64 and ARM64. Each release includes checksummed SPDX JSON files for the binaries and the published container images. See [SECURITY.md](SECURITY.md#ci-and-release-security).
 

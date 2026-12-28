@@ -143,7 +143,7 @@ The required `govulncheck` check uses the Go version from `go.mod` and fails on 
 
 ### Dependency updates (Renovate)
 
-[`renovate.json`](renovate.json) tracks Go modules, Docker image digests, pinned GitHub Action SHAs, and explicit CI tool versions. Keep the upstream version comment beside each Action SHA and the readable tag beside each Docker digest. The version pins and checksum verification for Linux AMD64 CI tools live in [`.github/scripts/install-tools.sh`](.github/scripts/install-tools.sh). Renovate PRs carry a `dependencies` or `ci` label and follow the regular review process.
+[`renovate.json`](renovate.json) tracks Go modules, the Go toolchain, Docker image digests, pinned GitHub Action SHAs, and CI tools. The policy opts specific patches, stable minor updates, and digest refreshes into native squash auto-merge. Keep the upstream version comment beside each Action SHA and the readable tag beside each Docker digest. Renovate PRs carry a `dependencies` or `ci` label. The protected-base [Renovate Policy workflow](.github/workflows/renovate-policy.yml) checks trusted authorship and scope against the PR head, and CI verifies toolchain, Kubernetes client, and runtime image alignment. Keep the rules in sync with [the maintenance policy](CONTRIBUTING.md#automated-dependency-maintenance) and retain the human approval rule.
 
 ### PR Policy (`.github/workflows/pr-policy.yml`)
 
@@ -151,7 +151,7 @@ Pull requests must carry **exactly one** policy label.
 
 - `breaking-change`, `feature`, `enhancement`, `bug`, `dependencies`, `documentation`, `deprecations`, `ci`
 
-The active `Main branch protection` ruleset should require `Check labels`, the seven CI jobs, and `govulncheck`, with branch synchronization and existing approval safeguards enabled. See [CONTRIBUTING.md](CONTRIBUTING.md#required-checks-on-main) for the exact check contexts and repository settings.
+The active `Main branch protection` ruleset should require `Check labels`, the seven CI jobs, and `govulncheck`, with branch synchronization and existing approval safeguards enabled. Require `Renovate merge eligibility` once the protected-base workflow has reported on a pull request head. See [CONTRIBUTING.md](CONTRIBUTING.md#required-checks-on-main) for the exact check contexts and repository settings.
 
 ### Release automation
 

@@ -96,9 +96,11 @@ plan select
 expect_skip
 DRAFT_ONLY=true plan select
 expect_skip
+mkdir -p .github/scripts
+printf 'version=v1.8.0\n' > .github/scripts/install-tools.sh
 printf 'Documentation\n' > README.md
 printf 'package diskusage\n' > internal/diskusage/diskusage_test.go
-commit_changes 'Documentation and tests'
+commit_changes 'Documentation, test and CI tooling changes'
 plan select
 expect_skip
 DRAFT_ONLY=true plan select
@@ -158,6 +160,16 @@ git restore --source="$stable" go.mod
 commit_changes 'Revert runtime update'
 plan select
 expect_skip
+
+printf 'FROM gcr.io/distroless/static-debian13:nonroot@sha256:%064d\n' 1 > Dockerfile.goreleaser
+commit_changes 'Update production image digest'
+plan select
+expect_output "commit=$(git rev-parse HEAD)"
+git rm -q Dockerfile.goreleaser
+commit_changes 'Revert production image digest'
+plan select
+expect_skip
+
 FORCE=true plan select
 expect_output "commit=$(git rev-parse HEAD)"
 REQUESTED_VERSION=9.0.0 plan select
