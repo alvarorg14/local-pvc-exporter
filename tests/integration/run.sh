@@ -71,11 +71,14 @@ kind create cluster --name "$cluster" --config tests/integration/kind-config.yam
 docker build --build-arg VERSION=integration -t "$image" .
 kind load docker-image "$image" --name "$cluster"
 
-# The same local path exists on both nodes, so only affinity can exclude it on
-# the control plane. The hostPath directory is created by kubelet on the worker.
+# Both Node objects match the first local affinity expression. Only the worker
+# matches the second. The hostPath and both local paths exist on both nodes.
+kubectl label node "$INTEGRATION_WORKER" storage.integration/enabled=yes storage.integration/zone=worker
+kubectl label node "$INTEGRATION_CONTROL_PLANE" storage.integration/enabled=yes storage.integration/zone=control
 for node in "$INTEGRATION_WORKER" "$INTEGRATION_CONTROL_PLANE"; do
-    docker exec "$node" mkdir -p /var/local/local-pvc-exporter-integration/local
+    docker exec "$node" mkdir -p /var/local/local-pvc-exporter-integration/{hostpath,local,local-control}
 done
+docker exec "$INTEGRATION_WORKER" mkdir -p /var/local/local-pvc-exporter-integration/legacy
 
 helm install "$release" charts/local-pvc-exporter --namespace "$namespace" --create-namespace \
     --set-string fullnameOverride="$release" \

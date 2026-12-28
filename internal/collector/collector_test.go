@@ -248,7 +248,7 @@ func TestScrapeMeasurementTimeout(t *testing.T) {
 			volume.HostPath = root
 			return []discovery.Volume{volume}, nil
 		},
-		diskusage.New(0).Measure, // An already expired per-volume deadline.
+		diskusage.New(0, root).Measure, // An already expired per-volume deadline.
 	)
 	if err := c.ScrapeOnce(t.Context()); err != nil {
 		t.Fatal(err)

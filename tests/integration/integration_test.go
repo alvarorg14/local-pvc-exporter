@@ -21,6 +21,7 @@ import (
 
 const (
 	namespace     = "pvc-integration"
+	hostMountPath = "/var/local/local-pvc-exporter-integration"
 	capacityBytes = 16 * 1024 * 1024
 )
 
@@ -52,13 +53,16 @@ func TestPVCLifecycle(t *testing.T) {
 	}
 	manifest := strings.ReplaceAll(string(fixture), "WORKER_NODE", workerNode)
 	kubectl(t, manifest, "apply", "-f", "-")
-	kubectl(t, "", "wait", "--for=jsonpath={.status.phase}=Bound", "pvc/hostpath", "pvc/local", "--timeout=90s")
+	kubectl(t, "", "wait", "--for=jsonpath={.status.phase}=Bound", "pvc/hostpath", "pvc/local", "pvc/local-control", "pvc/legacy", "--timeout=90s")
 	kubectl(t, "", "wait", "--for=condition=Ready", "pod/writer-hostpath", "pod/writer-local", "--timeout=90s")
 
-	t.Log("Writing initial data to hostPath and local volumes")
+	legacy := emptyVolumeExpectation(t, workerNode, "legacy", "hostpath")
+	controlLocal := []volumeUsage{emptyVolumeExpectation(t, controlNode, "local-control", "local")}
+
+	t.Log("Checking affinity and legacy discovery on both nodes with initial data")
 	initial := writeVolumes(t, 1)
-	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, initial))
-	controlScrape = awaitMetrics(t, control, controlScrape, nil)
+	workerScrape = awaitMetrics(t, worker, workerScrape, append(volumeExpectations(workerNode, initial), legacy))
+	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal)
 
 	t.Log("Growing both payloads and waiting for updated metrics")
 	grown := writeVolumes(t, 4)
@@ -67,13 +71,21 @@ func TestPVCLifecycle(t *testing.T) {
 			t.Fatalf("%s allocated usage did not grow: %d -> %d bytes", volumeType, initial[volumeType], grown[volumeType])
 		}
 	}
+	workerScrape = awaitMetrics(t, worker, workerScrape, append(volumeExpectations(workerNode, grown), legacy))
+	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal)
+
+	t.Log("Restricting the host mount and enabling strict HostPath discovery")
+	upgradeExporter(t)
+	worker, control = exporterPod(t, workerNode), exporterPod(t, controlNode)
 	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, grown))
-	controlScrape = awaitMetrics(t, control, controlScrape, nil)
+	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal)
 
 	t.Log("Deleting workload pods and PVCs, then waiting for stale metrics to disappear")
 	kubectl(t, "", "delete", "pod/writer-hostpath", "pod/writer-local", "--timeout=90s")
-	kubectl(t, "", "delete", "pvc/hostpath", "pvc/local", "--timeout=90s")
-	kubectl(t, "", "wait", "--for=jsonpath={.status.phase}=Released", "pv/integration-hostpath", "pv/integration-local", "--timeout=90s")
+	// A bound PVC still produces metrics after its workload exits.
+	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, grown))
+	kubectl(t, "", "delete", "pvc/hostpath", "pvc/local", "pvc/local-control", "pvc/legacy", "--timeout=90s")
+	kubectl(t, "", "wait", "--for=jsonpath={.status.phase}=Released", "pv/integration-hostpath", "pv/integration-local", "pv/integration-local-control", "pv/integration-legacy", "--timeout=90s")
 	// The PVs use Retain, so their paths and stored data still exist.
 	awaitMetrics(t, worker, workerScrape, nil)
 	awaitMetrics(t, control, controlScrape, nil)
@@ -118,24 +130,58 @@ func writeVolumes(t *testing.T, mib int) map[string]int64 {
 type volumeUsage struct {
 	labels    map[string]string
 	usedBytes int64
+	inodes    int64
 }
 
 func volumeExpectations(node string, usage map[string]int64) []volumeUsage {
 	var expected []volumeUsage
 	for _, volumeType := range volumeTypes {
-		expected = append(expected, volumeUsage{
-			labels: map[string]string{
-				"persistentvolumeclaim": volumeType,
-				"namespace":             namespace,
-				"persistentvolume":      "integration-" + volumeType,
-				"storageclass":          "integration-static",
-				"node":                  node,
-				"volume_type":           volumeType,
-			},
-			usedBytes: usage[volumeType],
-		})
+		expected = append(expected, expectedVolume(node, volumeType, volumeType, usage[volumeType], 2))
 	}
 	return expected
+}
+
+func expectedVolume(node, claim, volumeType string, usedBytes, inodes int64) volumeUsage {
+	return volumeUsage{
+		labels: map[string]string{
+			"persistentvolumeclaim": claim,
+			"namespace":             namespace,
+			"persistentvolume":      "integration-" + claim,
+			"storageclass":          "integration-static",
+			"node":                  node,
+			"volume_type":           volumeType,
+		},
+		usedBytes: usedBytes,
+		inodes:    inodes,
+	}
+}
+
+func emptyVolumeExpectation(t *testing.T, node, claim, volumeType string) volumeUsage {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "docker", "exec", node, "stat", "-c", "%b", hostMountPath+"/"+claim).CombinedOutput()
+	if err != nil {
+		t.Fatalf("stat %s on %s: %v: %s", claim, node, err, output)
+	}
+	blocks, err := strconv.ParseInt(strings.TrimSpace(string(output)), 10, 64)
+	if err != nil {
+		t.Fatalf("invalid allocated block count for %s on %s: %q: %v", claim, node, output, err)
+	}
+	return expectedVolume(node, claim, volumeType, blocks*512, 1)
+}
+
+func upgradeExporter(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "helm", "upgrade", "pvc-exporter", "../../charts/local-pvc-exporter",
+		"--namespace", namespace, "--reuse-values", "--set-string", "hostRootMountPath="+hostMountPath,
+		"--set", "discovery.requireHostPathNodeAffinity=true").CombinedOutput()
+	if err != nil {
+		t.Fatalf("helm upgrade: %v: %s", err, output)
+	}
+	kubectl(t, "", "rollout", "status", "daemonset/pvc-exporter", "--timeout=90s")
 }
 
 type sample struct {
@@ -237,7 +283,7 @@ func checkVolumeMetrics(metrics map[string][]sample, volume volumeUsage) error {
 		"used_bytes":      used,
 		"available_bytes": max(0, capacityBytes-used),
 		"used_ratio":      used / capacityBytes,
-		"inodes_used":     2, // The directory and payload file.
+		"inodes_used":     float64(volume.inodes),
 	} {
 		got, err := metricValue(metrics, suffix, volume.labels)
 		if err != nil {

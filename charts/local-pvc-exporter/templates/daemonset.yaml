@@ -38,7 +38,9 @@ spec:
             - --scrape-interval={{ .Values.scrapeInterval }}
             - --unit={{ .Values.unit }}
             - --listen-address={{ .Values.listenAddress }}
-            - --host-root={{ .Values.hostRoot }}
+            - {{ printf "--host-root=%s" .Values.hostRoot | quote }}
+            - {{ printf "--host-root-mount-path=%s" .Values.hostRootMountPath | quote }}
+            - --require-hostpath-node-affinity={{ get (.Values.discovery | default dict) "requireHostPathNodeAffinity" | default false }}
             - --du-concurrency={{ .Values.duConcurrency }}
             - --du-timeout={{ .Values.duTimeout }}
             {{- with .Values.extraArgs }}
@@ -78,12 +80,12 @@ spec:
           {{- end }}
           volumeMounts:
             - name: host-root
-              mountPath: {{ .Values.hostRoot }}
+              mountPath: {{ .Values.hostRoot | quote }}
               readOnly: true
       volumes:
         - name: host-root
           hostPath:
-            path: {{ .Values.hostRootMountPath }}
+            path: {{ .Values.hostRootMountPath | quote }}
             type: Directory
       {{- with .Values.nodeSelector }}
       nodeSelector:

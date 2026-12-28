@@ -80,28 +80,32 @@ func TestMetricSuffix(t *testing.T) {
 func TestLoadConfigurationPrecedence(t *testing.T) {
 	defaults := Config{
 		MetricPrefix: "local_pvc", ScrapeInterval: 5 * time.Minute, Unit: UnitBytes,
-		ListenAddress: ":8080", HostRoot: "/host", NodeName: "default-node",
+		ListenAddress: ":8080", HostRoot: "/host", HostRootMountPath: "/", NodeName: "default-node",
 		DUConcurrency: 4, DUTimeout: 10 * time.Minute,
 	}
 	env := map[string]string{
 		"METRIC_PREFIX": "env_pvc", "SCRAPE_INTERVAL": "30s", "UNIT": "kib",
 		"LISTEN_ADDRESS": ":9090", "HOST_ROOT": "/env", "KUBECONFIG": "/env/kubeconfig",
+		"HOST_ROOT_MOUNT_PATH": "/env/data/", "REQUIRE_HOSTPATH_NODE_AFFINITY": "true",
 		"NODE_NAME": "env-node", "DU_CONCURRENCY": "6", "DU_TIMEOUT": "15s",
 	}
 	environment := Config{
 		MetricPrefix: "env_pvc", ScrapeInterval: 30 * time.Second, Unit: UnitKiB,
 		ListenAddress: ":9090", HostRoot: "/env", Kubeconfig: "/env/kubeconfig",
+		HostRootMountPath: "/env/data", RequireHostPathNodeAffinity: true,
 		NodeName: "env-node", DUConcurrency: 6, DUTimeout: 15 * time.Second,
 	}
 	flags := []string{
 		"--metric-prefix=flag_pvc", "--scrape-interval=1s", "--unit=gib",
 		"--listen-address=:9191", "--host-root=/flags", "--kubeconfig=/flags/kubeconfig",
+		"--host-root-mount-path=/flags/data", "--require-hostpath-node-affinity=false",
 		"--node-name=flag-node", "--du-concurrency=1", "--du-timeout=500ms",
 	}
 	commandLine := Config{
 		MetricPrefix: "flag_pvc", ScrapeInterval: time.Second, Unit: UnitGiB,
 		ListenAddress: ":9191", HostRoot: "/flags", Kubeconfig: "/flags/kubeconfig",
-		NodeName: "flag-node", DUConcurrency: 1, DUTimeout: 500 * time.Millisecond,
+		HostRootMountPath: "/flags/data",
+		NodeName:          "flag-node", DUConcurrency: 1, DUTimeout: 500 * time.Millisecond,
 	}
 	for _, tt := range []struct {
 		name string
@@ -179,6 +183,7 @@ func clearConfigEnv(t *testing.T) {
 	for _, key := range []string{
 		"METRIC_PREFIX", "SCRAPE_INTERVAL", "UNIT", "LISTEN_ADDRESS", "HOST_ROOT",
 		"KUBECONFIG", "NODE_NAME", "DU_CONCURRENCY", "DU_TIMEOUT",
+		"HOST_ROOT_MOUNT_PATH", "REQUIRE_HOSTPATH_NODE_AFFINITY",
 	} {
 		t.Setenv(key, "")
 	}
@@ -188,4 +193,37 @@ func testFlagSet() *flag.FlagSet {
 	flags := flag.NewFlagSet("local-pvc-exporter", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	return flags
+}
+
+func TestDiscoveryConfiguration(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		mountEnv  string
+		strictEnv string
+		args      []string
+		wantError string
+	}{
+		{name: "strict flag enabled", args: []string{"--require-hostpath-node-affinity"}},
+		{name: "invalid root mount flag", args: []string{"--host-root-mount-path=/var/../data"}, wantError: "host-root-mount-path"},
+		{name: "relative host root", args: []string{"--host-root=relative"}, wantError: "host-root"},
+		{name: "relative mount environment", mountEnv: "relative", wantError: "host-root-mount-path"},
+		{name: "invalid strict environment", strictEnv: "yes", wantError: "REQUIRE_HOSTPATH_NODE_AFFINITY"},
+		{name: "strict flag overrides invalid default", strictEnv: "yes", args: []string{"--require-hostpath-node-affinity"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearConfigEnv(t)
+			t.Setenv("HOST_ROOT_MOUNT_PATH", tt.mountEnv)
+			t.Setenv("REQUIRE_HOSTPATH_NODE_AFFINITY", tt.strictEnv)
+			cfg, err := load(testFlagSet(), append([]string{"--node-name=node"}, tt.args...))
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+					t.Fatalf("load error = %v, want %q", err, tt.wantError)
+				}
+				return
+			}
+			if err != nil || !cfg.RequireHostPathNodeAffinity || cfg.HostRootMountPath != "/" {
+				t.Fatalf("load = %+v, %v, want strict discovery and default host mount", cfg, err)
+			}
+		})
+	}
 }
