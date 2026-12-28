@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -47,11 +49,23 @@ func main() {
 	reg := prometheus.NewRegistry()
 	c := collector.New(cfg, kubeClient, reg)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	server := &http.Server{
+		Addr:              cfg.ListenAddress,
+		Handler:           newHandler(reg, c.Ready),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 
-	go c.Run(ctx)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	slog.Info("listening", "address", server.Addr)
+	if err := run(ctx, server.ListenAndServe, server.Shutdown, c.Run, 15*time.Second); err != nil {
+		slog.Error("exporter stopped with an error", "error", err)
+		os.Exit(1)
+	}
+	slog.Info("shutdown complete")
+}
 
+func newHandler(reg prometheus.Gatherer, ready func() bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -59,42 +73,64 @@ func main() {
 		_, _ = w.Write([]byte("ok"))
 	})
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if !ready() {
+			http.Error(w, "waiting for initial volume discovery", http.StatusServiceUnavailable)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	return mux
+}
 
-	server := &http.Server{
-		Addr:              cfg.ListenAddress,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-
+func run(
+	ctx context.Context,
+	serve func() error,
+	shutdown func(context.Context) error,
+	collect func(context.Context),
+	shutdownBudget time.Duration,
+) error {
+	collectorCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	collectorDone := make(chan struct{})
 	go func() {
-		slog.Info("listening", "address", cfg.ListenAddress)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("http server failed", "error", err)
-			cancel()
-		}
+		defer close(collectorDone)
+		collect(collectorCtx)
 	}()
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	serverDone := make(chan struct{})
+	var serveErr error
+	go func() {
+		defer close(serverDone)
+		serveErr = serve()
+	}()
 
 	select {
-	case sig := <-sigCh:
-		slog.Info("received signal, shutting down", "signal", sig.String())
 	case <-ctx.Done():
-		slog.Info("context cancelled, shutting down")
+		slog.Info("received shutdown signal")
+	case <-serverDone:
 	}
-
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer shutdownCancel()
-
 	cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		slog.Error("graceful shutdown failed", "error", err)
-		os.Exit(1)
-	}
 
-	slog.Info("shutdown complete")
+	shutdownCtx, stop := context.WithTimeout(context.Background(), shutdownBudget)
+	defer stop()
+
+	var result error
+	if err := shutdown(shutdownCtx); err != nil {
+		result = fmt.Errorf("HTTP shutdown: %w", err)
+	}
+	select {
+	case <-serverDone:
+		if !errors.Is(serveErr, http.ErrServerClosed) {
+			result = errors.Join(result, fmt.Errorf("HTTP server failed: %w", serveErr))
+		}
+	case <-shutdownCtx.Done():
+		result = errors.Join(result, fmt.Errorf("waiting for HTTP server: %w", shutdownCtx.Err()))
+	}
+	select {
+	case <-collectorDone:
+	case <-shutdownCtx.Done():
+		result = errors.Join(result, fmt.Errorf("waiting for collector: %w", shutdownCtx.Err()))
+	}
+	return result
 }

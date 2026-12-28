@@ -79,26 +79,46 @@ Designed for **hostPath** and **local** PersistentVolumes — common in k3s and 
 
 ## 📊 Metrics
 
-Default prefix: `local_pvc` (configurable). Default unit: `bytes`.
+The default metric prefix is `local_pvc`. The `capacity`, `used`, and `available` metrics use the configured unit as their suffix, for example `local_pvc_used_kib`.
 
-| Metric | Description |
-|--------|-------------|
-| `local_pvc_capacity_bytes` | Declared capacity on the bound PV |
+### Storage metrics
+
+| Gauge | Description |
+|-------|-------------|
+| `local_pvc_capacity_bytes` | Declared storage capacity from the PV specification |
 | `local_pvc_used_bytes` | Measured used capacity (du-style) |
-| `local_pvc_available_bytes` | Capacity minus used (clamped at 0) |
-| `local_pvc_used_ratio` | Used divided by declared capacity. Zero when capacity is zero and above 1 when usage exceeds capacity. |
-| `local_pvc_inodes_used` | File and directory count in the PVC data path (du-style) |
-| `local_pvc_inodes` | Total filesystem inodes (equivalent to `kubelet_volume_stats_inodes`) |
-| `local_pvc_inodes_free` | Free filesystem inodes (equivalent to `kubelet_volume_stats_inodes_free`) |
-| `local_pvc_scrape_duration_seconds` | Last scrape duration |
-| `local_pvc_scrape_errors_total` | Cumulative scrape errors since process start, exposed as a gauge |
-| `local_pvc_last_scrape_timestamp_seconds` | Unix timestamp of the last scrape with successful volume discovery |
+| `local_pvc_available_bytes` | Declared PV capacity minus measured usage, clamped at zero |
+| `local_pvc_used_ratio` | Measured usage divided by declared capacity. Zero when capacity is zero and above 1 when usage exceeds capacity. |
+| `local_pvc_inodes_used` | Distinct inodes counted by the walk of the PVC data path |
+| `local_pvc_inodes` | Total inodes on the backing filesystem |
+| `local_pvc_inodes_free` | Free inodes on the backing filesystem |
 
-**Per-volume labels:** `persistentvolumeclaim`, `namespace`, `persistentvolume`, `storageclass`, `node`, `volume_type`
+Storage and per-volume health metrics share the labels `persistentvolumeclaim`, `namespace`, `persistentvolume`, `storageclass`, `node`, and `volume_type`. The backing filesystem inode metrics have the same scope as the corresponding kubelet totals. The exporter counts used inodes within each PVC.
 
-> **Note:** Inode metrics differ in scope. `local_pvc_inodes` and `local_pvc_inodes_free` are filesystem-level (the whole backing disk for local/hostPath volumes, matching kubelet behavior), while `local_pvc_inodes_used` is a per-PVC du-style count of files and directories inside the volume path and therefore intentionally differs from `kubelet_volume_stats_inodes_used` on k3s and similar setups.
+### Exporter health
 
-The scrape metrics are per exporter instance and have no PVC labels. The `capacity`, `used`, and `available` metrics use the configured unit as their suffix, for example `local_pvc_used_kib`.
+| Metric | Type | Description |
+|--------|------|-------------|
+| `local_pvc_discovery_success` | Gauge | 1 when discovery succeeded in the latest completed attempt |
+| `local_pvc_scrape_success` | Gauge | 1 when discovery and every eligible volume measurement succeeded. Successful empty discovery also reports 1. |
+| `local_pvc_scrape_duration_seconds` | Gauge | Duration of the latest completed attempt, including failures |
+| `local_pvc_scrape_errors_total` | Counter | Total errors since process start. Counts one per failed discovery or failed volume measurement. |
+| `local_pvc_last_scrape_timestamp_seconds` | Gauge | Unix timestamp of the latest completed cycle with successful discovery, including cycles with measurement failures |
+| `local_pvc_last_scrape_attempt_timestamp_seconds` | Gauge | Unix timestamp of the latest completed attempt, including discovery failures |
+| `local_pvc_scrape_volumes` | Gauge | Eligible volume count from the most recent cycle with successful discovery |
+| `local_pvc_scrape_interval_seconds` | Gauge | Configured background collection interval |
+
+Global health metrics have no PVC labels. Before initialization the interval reflects the configuration and the other globals start at zero.
+
+### Per-volume health
+
+| Gauge | Description |
+|-------|-------------|
+| `local_pvc_volume_scrape_success` | 1 or 0 for success or failure in the volume's last measurement attempt |
+| `local_pvc_volume_last_success_timestamp_seconds` | Unix completion timestamp of the volume's last successful measurement, or zero when there is no success for its current identity and metadata |
+| `local_pvc_volume_scrape_duration_seconds` | Duration of the last measurement attempt, including timeouts and excluding time waiting for a worker |
+
+Discovery failures preserve the last known volume set, count, and per-volume health. After successful discovery, the new snapshot contains only currently eligible volumes.
 
 ## 🚀 Quick Start (Helm)
 
@@ -133,6 +153,8 @@ Explicit flags take precedence over environment variables.
 |------------|---------|-------------|
 | `--metric-prefix` / `METRIC_PREFIX` | `local_pvc` | Prefix for all metrics |
 | `--scrape-interval` / `SCRAPE_INTERVAL` | `5m` | Interval between PVC scans. Minimum `1s`. |
+| `--discovery-timeout` / `DISCOVERY_TIMEOUT` | `1m` | Maximum duration of discovery, including PV, PVC, and Node requests. Must be positive. |
+| `--max-stale-age` / `MAX_STALE_AGE` | `30m` | Storage samples expire at this age after their last successful measurement. Must be positive. |
 | `--unit` / `UNIT` | `bytes` | Output unit: `bytes`, `kib`, `mib`, `gib` |
 | `--listen-address` / `LISTEN_ADDRESS` | `:8080` | HTTP listen address |
 | `--host-root` / `HOST_ROOT` | `/host` | Host filesystem mount inside the exporter container |
@@ -150,6 +172,8 @@ These values enable a ServiceMonitor. The default chart leaves it disabled.
 ```yaml
 metricPrefix: local_pvc
 scrapeInterval: 5m
+discoveryTimeout: 1m
+maxStaleAge: 30m
 unit: bytes
 hostRoot: /host
 hostRootMountPath: /
@@ -176,7 +200,12 @@ flowchart LR
 
 1. Each DaemonSet pod lists PVs and PVCs. Both must be `Bound`. The PV's claim reference must match the PVC's namespace, name, and UID, and the PVC must point back to the PV. A bound PVC can be measured while its workload is stopped.
 2. The exporter checks node affinity and maps the PV's directory beneath the configured host mount.
-3. It measures allocated disk blocks and inodes within the directory and refreshes the cached metrics on the configured interval.
+3. A bounded worker pool measures allocated disk blocks and inodes. The discovery deadline covers the entire discovery stage. Each measurement gets its own deadline when a worker starts it. Cancellation is cooperative and a blocking operating system filesystem call may delay it.
+4. The collector publishes one immutable snapshot when a cycle completes. Each `/metrics` request reads that snapshot without waiting for discovery or measurements. Collection runs immediately at startup. When a cycle outlasts the configured interval, the next cycle can start as soon as the current one finishes, and the ticker coalesces missed intervals.
+
+A failed volume measurement can retain a recent successful sample when the PV and PVC UIDs, node, path, volume type, labels, and declared capacity still match. Discovery failures retain recent samples without measuring the last known volumes again. A volume without a valid sample exposes its health gauges alone. A successful discovery removes deleted or ineligible volumes from the next snapshot.
+
+Storage metrics disappear once their measurement reaches `maxStaleAge`, including during an ongoing or stalled collection. The last success timestamp and measurement status remain available for diagnosis. Increase the age limit on deployments with long scrape intervals or large volumes that take longer to scan.
 
 Directory-backed `hostPath` and `local` PVs support `Filesystem` mode, including when `volumeMode` is omitted. Raw block, CSI, and NFS volumes are excluded, along with paths that point to files, devices, or sockets. The `storageclass` label comes from the PV, the PVC, or their legacy StorageClass annotations, in that order. The StorageClass resource can be absent.
 
@@ -237,17 +266,23 @@ See [AGENTS.md](AGENTS.md) for architecture details and AI assistant guidelines.
 
 ## 🔍 Troubleshooting
 
+### Initialization and scrape health
+
+`/healthz` reports process liveness. `/readyz` returns 503 until the first completed cycle with successful discovery. Empty discovery and cycles with individual measurement failures qualify. Once initialized, readiness stays successful through subsequent failures.
+
+`/metrics` is available directly on the Pod throughout initialization and during failures. Kubernetes Services and ServiceMonitors may exclude an unready Pod. To see the first attempts and errors, port-forward the Pod directly.
+
 ### A PVC is missing or appears on the wrong node
 
 Check the PV and PVC with `kubectl get pv <pv> -o yaml` and `kubectl -n <namespace> get pvc <pvc> -o yaml`. Verify that both are Bound and that the PV's claim reference UID matches the current PVC. Compare the PV's required selector against `kubectl get node <node> --show-labels`, and check the exporter logs for invalid affinity or paths outside the host mount. If a hostPath PVC appears on several nodes, check for identical paths or an affinity selector that matches several nodes.
 
 On a node that matches affinity, a missing or inaccessible directory is a measurement error. Confirm that the storage directory exists inside the configured read-only mount and that the exporter can read it. For hostPath PVs without affinity, inspect each exporter's metrics individually when checking placement.
 
-### `du failed ... permission denied` on PVC data directories
+### Permission denied during a volume measurement
 
 If logs show errors like `open .../pgdata: permission denied`, the exporter cannot traverse directories owned by other UIDs with restrictive modes (e.g. PostgreSQL `pgdata` at `0700`). The default Helm values run the container as root with only `CAP_DAC_READ_SEARCH` added — this bypasses read/execute permission checks without granting write access. The host filesystem mount remains read-only.
 
-After upgrading, confirm `scrape complete` reports the expected volume count with `errors: 0`, and that `local_pvc_used_bytes` is populated for affected PVCs.
+Confirm that `scrape complete` reports the expected volume count and `scrape_success=true`. Check the affected PVCs for `local_pvc_volume_scrape_success == 1` and a recent measurement timestamp.
 
 ## 📉 Example PromQL
 
@@ -261,6 +296,34 @@ local_pvc_used_ratio > 0.8
 # Available space in bytes
 local_pvc_available_bytes{persistentvolumeclaim="my-data"}
 ```
+
+Prometheus `up` measures HTTP scrape reachability. Use the background collection gauges to check discovery, measurement success, and freshness.
+
+```promql
+# Discovery failed or has yet to complete
+local_pvc_discovery_success == 0
+
+# Latest collection was unsuccessful or has yet to complete
+local_pvc_scrape_success == 0
+
+# Individual volume measurement failures
+local_pvc_volume_scrape_success == 0
+
+# Recent discovery and measurement errors
+increase(local_pvc_scrape_errors_total[15m])
+
+# Seconds since the last successful per-volume measurement
+time() - local_pvc_volume_last_success_timestamp_seconds
+
+# Volumes without a successful measurement for their current identity
+local_pvc_volume_last_success_timestamp_seconds == 0
+
+# Background collection appears stalled
+time() - local_pvc_last_scrape_attempt_timestamp_seconds
+  > 3 * local_pvc_scrape_interval_seconds
+```
+
+A per-volume success timestamp of zero means the exporter has yet to obtain a successful measurement for the current volume identity and metadata. The subtraction yields time since the Unix epoch in that case. The stalled-collection query also sees a zero timestamp during initialization. Adjust its example threshold for deployments where full cycles can take longer than the configured interval.
 
 ## 🤝 Contributing
 
@@ -288,6 +351,14 @@ helm upgrade --install local-pvc-exporter \
   oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
   --version 0.0.0-dev.g7c2d94ab81f0
 ```
+
+### Collector compatibility notes
+
+- `local_pvc_scrape_errors_total` now exposes a Prometheus counter under the same name.
+- A recent successful storage measurement can remain visible during a measurement failure.
+- Storage samples expire at `maxStaleAge` (default `30m`). Volume health remains visible for eligible volumes.
+- `/readyz` returns HTTP 503 until the first completed cycle with successful discovery.
+- Normal shutdown cancellation leaves the latest completed snapshot and error counter intact.
 
 ## 🔒 Security
 

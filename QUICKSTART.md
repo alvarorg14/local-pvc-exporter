@@ -35,7 +35,7 @@ helm upgrade local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-export
 
 ## Verify
 
-Confirm the DaemonSet pods are running:
+Wait for the DaemonSet pods to initialize:
 
 ```bash
 kubectl rollout status -n monitoring daemonset/local-pvc-exporter --timeout=2m
@@ -48,19 +48,23 @@ Port-forward the Service:
 kubectl port-forward -n monitoring svc/local-pvc-exporter 8080:8080
 ```
 
-In a second terminal, fetch metrics:
+In a second terminal, check readiness and the latest collection:
 
 ```bash
-curl --fail --silent --show-error http://localhost:8080/metrics | grep '^local_pvc_'
+curl --fail --silent --show-error http://localhost:8080/readyz
+curl --fail --silent --show-error http://localhost:8080/metrics |
+  grep -E '^local_pvc_(discovery_success|scrape_success|scrape_volumes|last_scrape_attempt_timestamp_seconds) '
 ```
 
-Check exporter logs for a successful scrape:
+If initialization or collection fails, inspect the exporter logs:
 
 ```bash
 kubectl logs -n monitoring -l app.kubernetes.io/name=local-pvc-exporter --tail=20
 ```
 
-Look for `scrape complete` with `"errors":0`. Per-PVC samples appear after a successful measurement for a bound volume on the node serving the request. To verify placement, port-forward the exporter Pod on the storage node and check the metric's `node` label. The Service may route to a different node.
+Readiness requires a completed cycle with successful discovery. Once ready, a Pod stays ready if discovery or measurement later fails. Check `local_pvc_scrape_success` for the latest cycle and `local_pvc_discovery_success` to see whether discovery succeeded. If the Service has no ready endpoints, port-forward the exporter Pod directly, including when its readiness probe fails.
+
+For a missing or stale PVC metric, port-forward the Pod on the storage node and check the metric's `node` label. Check `local_pvc_volume_scrape_success` and `local_pvc_volume_last_success_timestamp_seconds` for the PVC. A timestamp of zero indicates that its current identity and metadata have no successful measurement. Recent samples can survive an error and expire at `maxStaleAge` (default `30m`).
 
 ## Try Some PromQL
 

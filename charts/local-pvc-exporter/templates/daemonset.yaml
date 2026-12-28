@@ -36,6 +36,8 @@ spec:
           args:
             - --metric-prefix={{ .Values.metricPrefix }}
             - --scrape-interval={{ .Values.scrapeInterval }}
+            - --discovery-timeout={{ if hasKey .Values "discoveryTimeout" }}{{ .Values.discoveryTimeout }}{{ else }}1m{{ end }}
+            - --max-stale-age={{ if hasKey .Values "maxStaleAge" }}{{ .Values.maxStaleAge }}{{ else }}30m{{ end }}
             - --unit={{ .Values.unit }}
             - --listen-address={{ .Values.listenAddress }}
             - {{ printf "--host-root=%s" .Values.hostRoot | quote }}

@@ -2,9 +2,12 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -15,42 +18,46 @@ import (
 	"github.com/alvarorg14/local-pvc-exporter/internal/kube"
 )
 
-// volumeSample holds scraped metrics for a single volume.
 type volumeSample struct {
-	labels        prometheus.Labels
-	capacityBytes int64
-	usedBytes     int64
-	inodesUsed    int64
-	inodesTotal   int64
-	inodesFree    int64
+	volume      discovery.Volume
+	measurement *diskusage.Result
+	lastSuccess time.Time
+	duration    time.Duration
+	success     bool
 }
 
-// Collector scrapes PVC metrics on an interval and exposes them via Prometheus.
+func (s volumeSample) fresh(now time.Time, maxAge time.Duration) bool {
+	return s.measurement != nil && now.Sub(s.lastSuccess) < maxAge
+}
+
+type volumeLabels [6]string
+
+func labelsFor(v discovery.Volume) volumeLabels {
+	return volumeLabels{v.PVCName, v.Namespace, v.PVName, v.StorageClass, v.NodeName, string(v.VolumeType)}
+}
+
+type snapshot struct {
+	volumes          map[volumeLabels]volumeSample
+	lastDiscovery    time.Time
+	lastAttempt      time.Time
+	duration         time.Duration
+	errors           uint64
+	discoverySuccess bool
+	scrapeSuccess    bool
+}
+
+// Collector measures PVCs in the background and publishes immutable snapshots.
 type Collector struct {
-	cfg      *config.Config
+	cfg      config.Config
 	discover func(context.Context) ([]discovery.Volume, error)
 	measure  func(context.Context, string) (diskusage.Result, error)
 
-	mu            sync.RWMutex
-	samples       []volumeSample
-	lastScrape    time.Time
-	scrapeErrors  float64
-	scrapeSeconds float64
-
-	capacityGauge   *prometheus.GaugeVec
-	usedGauge       *prometheus.GaugeVec
-	availableGauge  *prometheus.GaugeVec
-	usedRatioGauge  *prometheus.GaugeVec
-	inodesUsedGauge *prometheus.GaugeVec
-	inodesGauge     *prometheus.GaugeVec
-	inodesFreeGauge *prometheus.GaugeVec
-
-	scrapeDuration prometheus.Gauge
-	scrapeErrorsM  prometheus.Gauge
-	lastScrapeTS   prometheus.Gauge
+	cycle   chan struct{}
+	current atomic.Pointer[snapshot]
+	metrics descriptors
 }
 
-// New creates a Collector and registers metrics with the provided registry.
+// New creates a Collector and registers it with the provided registry.
 func New(cfg *config.Config, client *kube.Client, reg prometheus.Registerer) *Collector {
 	discoverer := discovery.New(client, cfg.NodeName, cfg.HostRoot, cfg.HostRootMountPath, cfg.RequireHostPathNodeAffinity)
 	walker := diskusage.New(cfg.DUTimeout, cfg.HostRoot)
@@ -63,97 +70,29 @@ func newCollector(
 	discover func(context.Context) ([]discovery.Volume, error),
 	measure func(context.Context, string) (diskusage.Result, error),
 ) *Collector {
-	suffix := cfg.MetricSuffix()
-	prefix := cfg.MetricPrefix
-
 	c := &Collector{
-		cfg:      cfg,
+		cfg:      *cfg,
 		discover: discover,
 		measure:  measure,
+		cycle:    make(chan struct{}, 1),
+		metrics:  newDescriptors(cfg),
 	}
-
-	labelNames := []string{
-		"persistentvolumeclaim",
-		"namespace",
-		"persistentvolume",
-		"storageclass",
-		"node",
-		"volume_type",
-	}
-
-	c.capacityGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: prefix + "_capacity_" + suffix,
-		Help: "Declared capacity of the PVC.",
-	}, labelNames)
-
-	c.usedGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: prefix + "_used_" + suffix,
-		Help: "Measured used capacity of the PVC (du-style).",
-	}, labelNames)
-
-	c.availableGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: prefix + "_available_" + suffix,
-		Help: "Available capacity of the PVC (capacity minus used, clamped at 0).",
-	}, labelNames)
-
-	c.usedRatioGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: prefix + "_used_ratio",
-		Help: "Ratio of used to declared capacity (0..1).",
-	}, labelNames)
-
-	c.inodesUsedGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: prefix + "_inodes_used",
-		Help: "Number of files and directories in the PVC data path.",
-	}, labelNames)
-
-	c.inodesGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: prefix + "_inodes",
-		Help: "Total inodes of the filesystem backing the PVC data path.",
-	}, labelNames)
-
-	c.inodesFreeGauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: prefix + "_inodes_free",
-		Help: "Free inodes of the filesystem backing the PVC data path.",
-	}, labelNames)
-
-	c.scrapeDuration = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: prefix + "_scrape_duration_seconds",
-		Help: "Duration of the last scrape in seconds.",
-	})
-
-	c.scrapeErrorsM = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: prefix + "_scrape_errors_total",
-		Help: "Total number of scrape errors encountered.",
-	})
-
-	c.lastScrapeTS = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: prefix + "_last_scrape_timestamp_seconds",
-		Help: "Unix timestamp of the last successful scrape.",
-	})
-
-	reg.MustRegister(
-		c.capacityGauge,
-		c.usedGauge,
-		c.availableGauge,
-		c.usedRatioGauge,
-		c.inodesUsedGauge,
-		c.inodesGauge,
-		c.inodesFreeGauge,
-		c.scrapeDuration,
-		c.scrapeErrorsM,
-		c.lastScrapeTS,
-	)
-
+	c.current.Store(&snapshot{})
+	reg.MustRegister(c)
 	return c
 }
 
-// Run starts the background scrape loop until ctx is cancelled.
-func (c *Collector) Run(ctx context.Context) {
-	_ = c.ScrapeOnce(ctx) // ScrapeOnce logs discovery errors and records them in metrics.
+// Ready reports whether a cycle with successful discovery has completed.
+func (c *Collector) Ready() bool {
+	return !c.current.Load().lastDiscovery.IsZero()
+}
 
+// Run starts a scrape immediately, then runs on a ticker that coalesces missed ticks.
+func (c *Collector) Run(ctx context.Context) {
 	ticker := time.NewTicker(c.cfg.ScrapeInterval)
 	defer ticker.Stop()
 
+	_ = c.ScrapeOnce(ctx) // ScrapeOnce reports completed failures in logs and metrics.
 	for {
 		select {
 		case <-ctx.Done():
@@ -164,135 +103,170 @@ func (c *Collector) Run(ctx context.Context) {
 	}
 }
 
-// ScrapeOnce performs a single scrape and returns any discovery error.
+// ScrapeOnce performs a single serialized scrape and returns any discovery or parent context error.
 func (c *Collector) ScrapeOnce(ctx context.Context) error {
+	select {
+	case c.cycle <- struct{}{}:
+		defer func() { <-c.cycle }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	start := time.Now()
-	slog.Info("starting scrape")
-
-	volumes, err := c.discover(ctx)
-	if err != nil {
-		slog.Error("discovery failed", "error", err)
-		c.recordScrapeFailure(start)
-		return fmt.Errorf("discover: %w", err)
+	previous := c.current.Load()
+	discoveryCtx, cancel := context.WithTimeout(ctx, c.cfg.DiscoveryTimeout)
+	volumes, discoveryErr := c.discover(discoveryCtx)
+	if err := discoveryCtx.Err(); err != nil {
+		discoveryErr = err
+	}
+	cancel()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
-	samples := make([]volumeSample, 0, len(volumes))
-	sem := make(chan struct{}, c.cfg.DUConcurrency)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var scrapeErrors int
-
-	for _, vol := range volumes {
-		wg.Add(1)
-		go func(vol discovery.Volume) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-
-			result, err := c.measure(ctx, vol.HostPath)
-			if err != nil {
-				slog.Error("du failed",
-					"pvc", vol.PVCName,
-					"namespace", vol.Namespace,
-					"pv", vol.PVName,
-					"node", vol.NodeName,
-					"volume_type", vol.VolumeType,
-					"path", vol.HostPath,
-					"error", err,
-				)
-				mu.Lock()
-				scrapeErrors++
-				mu.Unlock()
-				return
+	next := &snapshot{
+		lastDiscovery:    previous.lastDiscovery,
+		errors:           previous.errors,
+		discoverySuccess: discoveryErr == nil,
+	}
+	var succeeded, failed, retained, unavailable int
+	if discoveryErr != nil {
+		next.errors++
+		next.volumes = make(map[volumeLabels]volumeSample, len(previous.volumes))
+		for labels, sample := range previous.volumes {
+			if !cacheable(sample.volume) {
+				sample.measurement = nil
 			}
-
-			labels := prometheus.Labels{
-				"persistentvolumeclaim": vol.PVCName,
-				"namespace":             vol.Namespace,
-				"persistentvolume":      vol.PVName,
-				"storageclass":          vol.StorageClass,
-				"node":                  vol.NodeName,
-				"volume_type":           string(vol.VolumeType),
+			next.volumes[labels] = sample
+		}
+	} else {
+		samples := c.measureVolumes(ctx, volumes)
+		next.volumes = make(map[volumeLabels]volumeSample, len(samples))
+		for _, sample := range samples {
+			labels := labelsFor(sample.volume)
+			if sample.success {
+				succeeded++
+			} else {
+				failed++
+				old := previous.volumes[labels]
+				if sample.volume == old.volume && cacheable(sample.volume) {
+					sample.measurement = old.measurement
+					sample.lastSuccess = old.lastSuccess
+				}
 			}
-
-			mu.Lock()
-			samples = append(samples, volumeSample{
-				labels:        labels,
-				capacityBytes: vol.CapacityBytes,
-				usedBytes:     result.UsedBytes,
-				inodesUsed:    result.InodesUsed,
-				inodesTotal:   result.InodesTotal,
-				inodesFree:    result.InodesFree,
-			})
-			mu.Unlock()
-		}(vol)
+			next.volumes[labels] = sample
+		}
+		next.errors += uint64(failed)
 	}
 
-	wg.Wait()
+	now := time.Now()
+	for labels, sample := range next.volumes {
+		switch {
+		case !sample.fresh(now, c.cfg.MaxStaleAge):
+			sample.measurement = nil
+			next.volumes[labels] = sample
+			unavailable++
+		case discoveryErr != nil || !sample.success:
+			retained++
+		}
+	}
 
-	c.updateMetrics(samples, time.Since(start), float64(scrapeErrors))
-	slog.Info("scrape complete",
-		"volumes", len(samples),
-		"errors", scrapeErrors,
-		"duration", time.Since(start),
+	next.lastAttempt = time.Now()
+	next.duration = next.lastAttempt.Sub(start)
+	next.scrapeSuccess = next.discoverySuccess && failed == 0
+	if next.discoverySuccess {
+		next.lastDiscovery = next.lastAttempt
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.current.Store(next)
+
+	if discoveryErr != nil {
+		slog.ErrorContext(ctx, "discovery failed", "error", discoveryErr, "timeout", errors.Is(discoveryErr, context.DeadlineExceeded))
+	}
+	slog.InfoContext(ctx, "scrape complete",
+		"discovery_success", next.discoverySuccess,
+		"scrape_success", next.scrapeSuccess,
+		"volumes", len(next.volumes),
+		"measurements_succeeded", succeeded,
+		"measurements_failed", failed,
+		"measurements_retained", retained,
+		"measurements_unavailable", unavailable,
+		"duration", next.duration,
 	)
+	if discoveryErr != nil {
+		return fmt.Errorf("discover: %w", discoveryErr)
+	}
 	return nil
 }
 
-func (c *Collector) updateMetrics(samples []volumeSample, duration time.Duration, errors float64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// Cache reuse requires matching identity, path, capacity, and all metric labels.
+func cacheable(v discovery.Volume) bool {
+	return v.PVCUID != "" && v.PVUID != "" && v.NodeName != "" && filepath.IsAbs(v.HostPath) &&
+		(v.VolumeType == discovery.VolumeTypeLocal || v.VolumeType == discovery.VolumeTypeHostPath)
+}
 
-	c.capacityGauge.Reset()
-	c.usedGauge.Reset()
-	c.availableGauge.Reset()
-	c.usedRatioGauge.Reset()
-	c.inodesUsedGauge.Reset()
-	c.inodesGauge.Reset()
-	c.inodesFreeGauge.Reset()
+func (c *Collector) measureVolumes(ctx context.Context, volumes []discovery.Volume) []volumeSample {
+	samples := make([]volumeSample, len(volumes))
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for range min(c.cfg.DUConcurrency, len(volumes)) {
+		workers.Go(func() {
+			for i := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				samples[i] = c.measureVolume(ctx, volumes[i])
+			}
+		})
+	}
 
-	for _, s := range samples {
-		capacity := c.cfg.ConvertBytes(s.capacityBytes)
-		used := c.cfg.ConvertBytes(s.usedBytes)
-		available := c.cfg.ConvertBytes(maxInt64(0, s.capacityBytes-s.usedBytes))
-
-		c.capacityGauge.With(s.labels).Set(capacity)
-		c.usedGauge.With(s.labels).Set(used)
-		c.availableGauge.With(s.labels).Set(available)
-
-		var ratio float64
-		if s.capacityBytes > 0 {
-			ratio = float64(s.usedBytes) / float64(s.capacityBytes)
+dispatch:
+	for i := range volumes {
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case jobs <- i:
 		}
-		c.usedRatioGauge.With(s.labels).Set(ratio)
-		c.inodesUsedGauge.With(s.labels).Set(float64(s.inodesUsed))
-		c.inodesGauge.With(s.labels).Set(float64(s.inodesTotal))
-		c.inodesFreeGauge.With(s.labels).Set(float64(s.inodesFree))
 	}
-
-	c.samples = samples
-	c.lastScrape = time.Now()
-	c.scrapeSeconds = duration.Seconds()
-	c.scrapeErrors += errors
-
-	c.scrapeDuration.Set(c.scrapeSeconds)
-	c.scrapeErrorsM.Set(c.scrapeErrors)
-	c.lastScrapeTS.Set(float64(c.lastScrape.Unix()))
+	close(jobs)
+	workers.Wait()
+	if ctx.Err() != nil {
+		return nil
+	}
+	return samples
 }
 
-func (c *Collector) recordScrapeFailure(start time.Time) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.scrapeErrors++
-	c.scrapeSeconds = time.Since(start).Seconds()
-	c.scrapeDuration.Set(c.scrapeSeconds)
-	c.scrapeErrorsM.Set(c.scrapeErrors)
-}
-
-func maxInt64(a, b int64) int64 {
-	if a > b {
-		return a
+func (c *Collector) measureVolume(ctx context.Context, volume discovery.Volume) volumeSample {
+	start := time.Now()
+	measurementCtx, cancel := context.WithTimeout(ctx, c.cfg.DUTimeout)
+	result, err := c.measure(measurementCtx, volume.HostPath)
+	if contextErr := measurementCtx.Err(); contextErr != nil {
+		err = contextErr
 	}
-	return b
+	cancel()
+
+	end := time.Now()
+	sample := volumeSample{volume: volume, duration: end.Sub(start)}
+	if err == nil {
+		sample.measurement = &result
+		sample.lastSuccess = end
+		sample.success = true
+	} else if ctx.Err() == nil {
+		slog.ErrorContext(ctx, "volume measurement failed",
+			"pvc", volume.PVCName,
+			"namespace", volume.Namespace,
+			"pv", volume.PVName,
+			"node", volume.NodeName,
+			"volume_type", volume.VolumeType,
+			"path", volume.HostPath,
+			"error", err,
+			"timeout", errors.Is(err, context.DeadlineExceeded),
+		)
+	}
+	return sample
 }

@@ -26,6 +26,8 @@ const (
 type Config struct {
 	MetricPrefix                string
 	ScrapeInterval              time.Duration
+	DiscoveryTimeout            time.Duration
+	MaxStaleAge                 time.Duration
 	Unit                        Unit
 	ListenAddress               string
 	HostRoot                    string
@@ -76,7 +78,7 @@ func ParseUnit(s string) (Unit, error) {
 }
 
 // Load parses configuration from flags and environment variables.
-// Environment variables take precedence over flag defaults when set.
+// Explicit flags take precedence over environment variable defaults.
 func Load() (*Config, error) {
 	return load(flag.CommandLine, os.Args[1:])
 }
@@ -86,6 +88,10 @@ func load(flags *flag.FlagSet, args []string) (*Config, error) {
 
 	flags.StringVar(&cfg.MetricPrefix, "metric-prefix", envString("METRIC_PREFIX", "local_pvc"), "Prefix for all exported metrics")
 	flags.DurationVar(&cfg.ScrapeInterval, "scrape-interval", envDuration("SCRAPE_INTERVAL", 5*time.Minute), "Interval between PVC capacity scrapes")
+	discoveryDefault, discoveryErr := durationDefault("DISCOVERY_TIMEOUT", time.Minute)
+	flags.DurationVar(&cfg.DiscoveryTimeout, "discovery-timeout", discoveryDefault, "Timeout for volume discovery")
+	staleDefault, staleErr := durationDefault("MAX_STALE_AGE", 30*time.Minute)
+	flags.DurationVar(&cfg.MaxStaleAge, "max-stale-age", staleDefault, "Maximum age of exposed storage measurements")
 	unitDefault := envString("UNIT", "bytes")
 	var unitStr string
 	flags.StringVar(&unitStr, "unit", unitDefault, "Output unit for capacity metrics (bytes, kib, mib, gib)")
@@ -103,15 +109,24 @@ func load(flags *flag.FlagSet, args []string) (*Config, error) {
 		return nil, err
 	}
 
-	if strictErr != nil {
-		flags.Visit(func(f *flag.Flag) {
-			if f.Name == "require-hostpath-node-affinity" {
-				strictErr = nil // The explicit flag overrides the environment.
-			}
-		})
-		if strictErr != nil {
-			return nil, fmt.Errorf("REQUIRE_HOSTPATH_NODE_AFFINITY: %w", strictErr)
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "require-hostpath-node-affinity":
+			strictErr = nil // The explicit flag overrides the environment.
+		case "discovery-timeout":
+			discoveryErr = nil
+		case "max-stale-age":
+			staleErr = nil
 		}
+	})
+	if strictErr != nil {
+		return nil, fmt.Errorf("REQUIRE_HOSTPATH_NODE_AFFINITY: %w", strictErr)
+	}
+	if discoveryErr != nil {
+		return nil, discoveryErr
+	}
+	if staleErr != nil {
+		return nil, staleErr
 	}
 
 	unit, err := ParseUnit(unitStr)
@@ -145,6 +160,13 @@ func load(flags *flag.FlagSet, args []string) (*Config, error) {
 		return nil, errors.New("du-timeout must be greater than 0")
 	}
 
+	if cfg.DiscoveryTimeout <= 0 {
+		return nil, errors.New("discovery-timeout must be greater than 0")
+	}
+	if cfg.MaxStaleAge <= 0 {
+		return nil, errors.New("max-stale-age must be greater than 0")
+	}
+
 	return cfg, nil
 }
 
@@ -171,4 +193,16 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 		}
 	}
 	return fallback
+}
+
+func durationDefault(key string, fallback time.Duration) (time.Duration, error) {
+	raw, ok := os.LookupEnv(key)
+	if !ok {
+		return fallback, nil
+	}
+	value, err := time.ParseDuration(raw)
+	if err != nil {
+		return fallback, fmt.Errorf("%s: %w", key, err)
+	}
+	return value, nil
 }

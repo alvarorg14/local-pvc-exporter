@@ -27,7 +27,7 @@ This document provides context and guidelines for AI coding assistants working o
 | Package | Path | Responsibility |
 |---------|------|----------------|
 | `config` | `internal/config/` | Flags/env parsing, unit conversion (`bytes`, `kib`, `mib`, `gib`) |
-| `collector` | `internal/collector/` | Scrape loop, Prometheus metric registration, concurrent du orchestration |
+| `collector` | `internal/collector/` | Serialized scrape loop, bounded measurement workers, and immutable Prometheus snapshots |
 | `discovery` | `internal/discovery/` | Verify PV/PVC bindings, evaluate Node affinity, and map volume paths |
 | `hostmount` | `internal/hostmount/` | Validate mount paths and open directories beneath the mounted root |
 | `diskusage` | `internal/diskusage/` | Du-style directory walk (inode dedup, single-filesystem boundary), statfs inodes |
@@ -46,8 +46,11 @@ This document provides context and guidelines for AI coding assistants working o
 2. Discoverer lists PVs/PVCs and validates their bidirectional binding and claim UID
 3. Filters directory-backed hostPath/local PVs by required affinity, looking up the current Node once per cycle as needed
 4. Maps PV paths relative to HOST_ROOT_MOUNT_PATH and measures beneath HOST_ROOT with a descriptor-relative walk
-5. Collector caches metrics; Prometheus scrapes /metrics
+5. Collector publishes a complete immutable snapshot after each completed cycle
+6. Prometheus reads storage and health from one snapshot and checks storage freshness at request time
 ```
+
+Cache reuse requires both Kubernetes resource UIDs, node, resolved path, volume type, metric labels, and declared capacity to match. An interrupted cycle leaves the published snapshot intact. Failed discovery keeps the last known eligible volumes. A successful discovery removes ineligible volumes from the next snapshot. Storage expires independently of background collection, and the per-volume health gauges keep their last measurement status and timestamp.
 
 ## Configuration
 
@@ -55,6 +58,8 @@ This document provides context and guidelines for AI coding assistants working o
 |------------|---------|-------------|
 | `--metric-prefix` / `METRIC_PREFIX` | `local_pvc` | Prefix for all metrics |
 | `--scrape-interval` / `SCRAPE_INTERVAL` | `5m` | Interval between PVC scans |
+| `--discovery-timeout` / `DISCOVERY_TIMEOUT` | `1m` | Positive timeout for the discovery stage |
+| `--max-stale-age` / `MAX_STALE_AGE` | `30m` | Positive maximum age of exposed storage measurements |
 | `--unit` / `UNIT` | `bytes` | Output unit: `bytes`, `kib`, `mib`, `gib` |
 | `--listen-address` / `LISTEN_ADDRESS` | `:8080` | HTTP listen address |
 | `--host-root` / `HOST_ROOT` | `/host` | Host filesystem mount inside pod |
@@ -70,7 +75,8 @@ This document provides context and guidelines for AI coding assistants working o
 | File | Purpose |
 |------|---------|
 | `cmd/local-pvc-exporter/main.go` | Entry point: config load, HTTP server, graceful shutdown |
-| `internal/collector/collector.go` | Metric definitions, scrape loop, gauge updates |
+| `internal/collector/collector.go` | Scrape loop, bounded measurement workers, and snapshot publication
+| `internal/collector/metrics.go` | Prometheus descriptors, snapshot collection, and request-time expiration |
 | `internal/discovery/discovery.go` | PV/PVC discovery and node matching |
 | `internal/discovery/path.go` | Path resolution under host root |
 | `internal/diskusage/diskusage.go` | Directory walk and inode measurement |
@@ -109,11 +115,11 @@ make helm-lint # helm lint + helm template
 - Standard library `testing` only (no testify)
 - Table-driven tests where appropriate
 - Unit tests live beside source as `*_test.go` files. Run them with `make test` and generate a statement coverage profile with `make cover`.
-- `internal/collector` uses an isolated Prometheus registry per test and injected discovery and measurement functions. Use `ScrapeOnce` to test one collection cycle and assert on the registry.
+- `internal/collector` uses an isolated Prometheus registry per test and injected discovery and measurement functions. Use `ScrapeOnce` to test one collection cycle and assert on the registry, including the counter type. Use controlled time and explicit synchronization for expiration, concurrent gathers, and cancellation.
 - `internal/discovery` uses a Kubernetes fake clientset and temporary host paths. Include bound PV/PVC pairs with matching claim UIDs, real Node labels, and cases where two nodes have the same volume path.
 - `internal/diskusage` tests real filesystem operations in temporary directories. Derive expected usage from allocated blocks and include each distinct inode once.
 - `internal/config` parses test arguments with an isolated flag set and controls environment variables using `t.Setenv`.
-- `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions. The suite checks node placement and upgrades the chart to a restricted mount with strict hostPath discovery.
+- `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions. The suite checks node placement and upgrades the chart to a restricted mount with strict hostPath discovery. It renames a test-owned volume directory to verify measurement failure, cache retention, and recovery.
 - Run `make test-integration` with Go, Bash, Docker, Kind, kubectl, and Helm. Use the CI tool pins and the image in `tests/integration/kind-config.yaml`. On failure, review the exported logs, events, and resource descriptions before rerunning. See [CONTRIBUTING.md](CONTRIBUTING.md) for diagnostic paths.
 
 ## CI & Release

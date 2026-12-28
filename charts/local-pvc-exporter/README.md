@@ -36,11 +36,20 @@ discovery:
 
 The chart grants `list` on PVs and PVCs and `get` on Nodes. If you supply your own RBAC, grant these same read-only permissions. See the [discovery and troubleshooting guide](../../README.md#node-placement) for binding, path, and affinity details.
 
+## Collector health and freshness
+
+`discoveryTimeout` defaults to `1m` and covers the entire discovery phase, including Kubernetes requests. `duTimeout` applies to each measurement from the time a worker starts it.
+
+`maxStaleAge` defaults to `30m`. Recent successful storage samples can survive temporary failures, and are omitted once they reach this age. Increase it if long scrape intervals or large volumes can leave healthy samples older than the default. Use positive Go durations for both settings. An upgrade that reuses values from an earlier chart receives these defaults.
+
+The DaemonSet becomes ready after its first completed cycle with successful discovery, including cycles that discover zero volumes or have individual measurement failures. Check the [exporter health metrics](../../README.md#exporter-health) to monitor later cycles.
+
 ## Values
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | affinity | object | `{}` | Affinity rules for pod assignment |
 | discovery.requireHostPathNodeAffinity | bool | `false` | Require matching node affinity on hostPath PersistentVolumes |
+| discoveryTimeout | string | `"1m"` | Timeout for volume discovery (maps to `--discovery-timeout`) |
 | duConcurrency | int | `4` | Maximum concurrent du operations per scrape (maps to `--du-concurrency`) |
 | duTimeout | string | `"10m"` | Timeout for a single du operation (maps to `--du-timeout`) |
 | extraArgs | list | `[]` | Extra command-line arguments passed to the exporter |
@@ -53,6 +62,7 @@ The chart grants `list` on PVs and PVCs and `get` on Nodes. If you supply your o
 | image.tag | string | `""` | Image tag. Defaults to the chart appVersion when empty |
 | imagePullSecrets | list | `[]` | Secrets for pulling images from private registries |
 | listenAddress | string | `":8080"` | HTTP listen address for metrics and health endpoints (maps to `--listen-address`) |
+| maxStaleAge | string | `"30m"` | Maximum age of exposed storage measurements (maps to `--max-stale-age`) |
 | metricPrefix | string | `"local_pvc"` | Prefix for all exported metrics (maps to `--metric-prefix`) |
 | nameOverride | string | `""` | Override the chart name used in labels and resource names |
 | nodeSelector | object | `{}` | Node labels for pod assignment |

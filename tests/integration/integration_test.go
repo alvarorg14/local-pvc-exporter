@@ -44,8 +44,8 @@ func TestPVCLifecycle(t *testing.T) {
 	control := exporterPod(t, controlNode)
 
 	t.Log("Waiting for successful scrapes before creating PVCs")
-	workerScrape := awaitMetrics(t, worker, 0, nil)
-	controlScrape := awaitMetrics(t, control, 0, nil)
+	workerScrape := awaitMetrics(t, worker, 0, nil, 0)
+	controlScrape := awaitMetrics(t, control, 0, nil, 0)
 
 	fixture, err := os.ReadFile("fixtures/volumes.yaml")
 	if err != nil {
@@ -61,8 +61,8 @@ func TestPVCLifecycle(t *testing.T) {
 
 	t.Log("Checking affinity and legacy discovery on both nodes with initial data")
 	initial := writeVolumes(t, 1)
-	workerScrape = awaitMetrics(t, worker, workerScrape, append(volumeExpectations(workerNode, initial), legacy))
-	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal)
+	workerScrape = awaitMetrics(t, worker, workerScrape, append(volumeExpectations(workerNode, initial), legacy), 0)
+	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal, 0)
 
 	t.Log("Growing both payloads and waiting for updated metrics")
 	grown := writeVolumes(t, 4)
@@ -71,24 +71,27 @@ func TestPVCLifecycle(t *testing.T) {
 			t.Fatalf("%s allocated usage did not grow: %d -> %d bytes", volumeType, initial[volumeType], grown[volumeType])
 		}
 	}
-	workerScrape = awaitMetrics(t, worker, workerScrape, append(volumeExpectations(workerNode, grown), legacy))
-	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal)
+	workerScrape = awaitMetrics(t, worker, workerScrape, append(volumeExpectations(workerNode, grown), legacy), 0)
+	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal, 0)
 
 	t.Log("Restricting the host mount and enabling strict HostPath discovery")
 	upgradeExporter(t)
 	worker, control = exporterPod(t, workerNode), exporterPod(t, controlNode)
-	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, grown))
-	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal)
+	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, grown), 0)
+	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal, 0)
 
-	t.Log("Deleting workload pods and PVCs, then waiting for stale metrics to disappear")
+	t.Log("Deleting workload pods and verifying their bound PVCs are still measured")
 	kubectl(t, "", "delete", "pod/writer-hostpath", "pod/writer-local", "--timeout=90s")
 	// A bound PVC still produces metrics after its workload exits.
-	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, grown))
+	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, grown), 0)
+	workerScrape, workerErrors := verifyMeasurementRecovery(t, worker, workerNode, workerScrape, volumeExpectations(workerNode, grown))
+
+	t.Log("Deleting PVCs and waiting for their storage and health metrics to disappear")
 	kubectl(t, "", "delete", "pvc/hostpath", "pvc/local", "pvc/local-control", "pvc/legacy", "--timeout=90s")
 	kubectl(t, "", "wait", "--for=jsonpath={.status.phase}=Released", "pv/integration-hostpath", "pv/integration-local", "pv/integration-local-control", "pv/integration-legacy", "--timeout=90s")
 	// The PVs use Retain, so their paths and stored data still exist.
-	awaitMetrics(t, worker, workerScrape, nil)
-	awaitMetrics(t, control, controlScrape, nil)
+	awaitMetrics(t, worker, workerScrape, nil, workerErrors)
+	awaitMetrics(t, control, controlScrape, nil, 0)
 }
 
 func exporterPod(t *testing.T, node string) string {
@@ -189,9 +192,20 @@ type sample struct {
 	value  float64
 }
 
-func awaitMetrics(t *testing.T, pod string, previous float64, volumes []volumeUsage) float64 {
+func awaitMetrics(t *testing.T, pod string, previous float64, volumes []volumeUsage, wantErrors float64) float64 {
 	t.Helper()
 	var timestamp float64
+	awaitObservation(t, pod, func(metrics map[string][]sample) error {
+		var err error
+		timestamp, err = checkMetrics(metrics, previous, volumes, wantErrors)
+		return err
+	})
+	return timestamp
+}
+
+func awaitObservation(t *testing.T, pod string, check func(map[string][]sample) error) map[string][]sample {
+	t.Helper()
+	var observed map[string][]sample
 	var lastObservation, lastRequestErr error
 	err := wait.PollUntilContextTimeout(t.Context(), time.Second, 75*time.Second, true, func(ctx context.Context) (bool, error) {
 		metrics, err := podMetrics(ctx, pod)
@@ -202,14 +216,127 @@ func awaitMetrics(t *testing.T, pod string, previous float64, volumes []volumeUs
 			lastRequestErr = err
 			return false, nil
 		}
-		timestamp, lastObservation = checkMetrics(metrics, previous, volumes)
+		lastObservation = check(metrics)
+		observed = metrics
 		return lastObservation == nil, nil
 	})
 	if err != nil {
-		t.Fatalf("%s metrics did not converge after scrape timestamp %.0f: %v (last metric observation: %v, last request error: %v)",
-			pod, previous, err, lastObservation, lastRequestErr)
+		t.Fatalf("%s metrics did not converge: %v (last metric observation: %v, last request error: %v)",
+			pod, err, lastObservation, lastRequestErr)
 	}
-	return timestamp
+	return observed
+}
+
+func verifyMeasurementRecovery(t *testing.T, pod, node string, previous float64, volumes []volumeUsage) (float64, float64) {
+	t.Helper()
+	t.Log("Renaming the test-owned local volume directory to induce a measurement failure")
+	labels := expectedVolume(node, "local", "local", 0, 0).labels
+	baseline := awaitObservation(t, pod, func(metrics map[string][]sample) error {
+		_, err := checkMetrics(metrics, previous, volumes, 0)
+		return err
+	})
+	get := func(metrics map[string][]sample, suffix string, labels map[string]string) float64 {
+		t.Helper()
+		value, err := metricValue(metrics, suffix, labels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	baselineAttempt := get(baseline, "last_scrape_attempt_timestamp_seconds", nil)
+	baselineSuccess := get(baseline, "volume_last_success_timestamp_seconds", labels)
+
+	rename := func(ctx context.Context, from, to string) error {
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		output, err := exec.CommandContext(ctx, "docker", "exec", node, "mv", from, to).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("move %s to %s on %s: %w: %s", from, to, node, err, output)
+		}
+		return nil
+	}
+	dir := hostMountPath + "/local"
+	offline := dir + "-offline"
+	if err := rename(t.Context(), dir, offline); err != nil {
+		t.Fatal(err)
+	}
+	restored := false
+	t.Cleanup(func() {
+		if !restored {
+			if err := rename(context.Background(), offline, dir); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+
+	checkFailure := func(metrics map[string][]sample, after, priorErrors float64) error {
+		attempt, err := metricValue(metrics, "last_scrape_attempt_timestamp_seconds", nil)
+		if err != nil || attempt <= after {
+			return fmt.Errorf("failure attempt timestamp %.0f must advance beyond %.0f: %v", attempt, after, err)
+		}
+		count, err := metricValue(metrics, "scrape_errors_total", nil)
+		if err != nil || count < priorErrors+1 {
+			return fmt.Errorf("failure counter %.0f must increase from %.0f: %v", count, priorErrors, err)
+		}
+		if err := checkMetricValues(metrics, nil, map[string]float64{
+			"discovery_success": 1, "scrape_success": 0, "scrape_volumes": float64(len(volumes)),
+			"last_scrape_timestamp_seconds": attempt,
+		}); err != nil {
+			return err
+		}
+		if err := checkMetricValues(metrics, labels, map[string]float64{"volume_scrape_success": 0}); err != nil {
+			return err
+		}
+		for _, volume := range volumes {
+			if err := checkVolumeMetrics(metrics, volume); err != nil {
+				return err
+			}
+		}
+		lastSuccess, err := metricValue(metrics, "volume_last_success_timestamp_seconds", labels)
+		if err != nil || lastSuccess < baselineSuccess {
+			return fmt.Errorf("cached measurement timestamp %.0f precedes baseline %.0f: %v", lastSuccess, baselineSuccess, err)
+		}
+		return nil
+	}
+	failed := awaitObservation(t, pod, func(metrics map[string][]sample) error {
+		return checkFailure(metrics, baselineAttempt, 0)
+	})
+	failedAttempt := get(failed, "last_scrape_attempt_timestamp_seconds", nil)
+	failedCount := get(failed, "scrape_errors_total", nil)
+	cachedSuccess := get(failed, "volume_last_success_timestamp_seconds", labels)
+	cachedValues := map[string]float64{"volume_last_success_timestamp_seconds": cachedSuccess}
+	for _, suffix := range volumeMetrics {
+		cachedValues[suffix] = get(failed, suffix, labels)
+	}
+	failedAgain := awaitObservation(t, pod, func(metrics map[string][]sample) error {
+		if err := checkFailure(metrics, failedAttempt, failedCount); err != nil {
+			return err
+		}
+		return checkMetricValues(metrics, labels, cachedValues)
+	})
+	failedAttempt = get(failedAgain, "last_scrape_attempt_timestamp_seconds", nil)
+	failedCount = get(failedAgain, "scrape_errors_total", nil)
+
+	t.Log("Restoring the directory and waiting for fresh storage measurements")
+	if err := rename(t.Context(), offline, dir); err != nil {
+		t.Fatal(err)
+	}
+	restored = true
+	recovered := awaitObservation(t, pod, func(metrics map[string][]sample) error {
+		count, err := metricValue(metrics, "scrape_errors_total", nil)
+		if err != nil || count < failedCount {
+			return fmt.Errorf("recovered counter %.0f is below %.0f: %v", count, failedCount, err)
+		}
+		if _, err := checkMetrics(metrics, failedAttempt, volumes, count); err != nil {
+			return err
+		}
+		success, err := metricValue(metrics, "volume_last_success_timestamp_seconds", labels)
+		if err != nil || success <= cachedSuccess {
+			return fmt.Errorf("recovery timestamp %.0f must advance beyond %.0f: %v", success, cachedSuccess, err)
+		}
+		return nil
+	})
+	return get(recovered, "last_scrape_timestamp_seconds", nil), get(recovered, "scrape_errors_total", nil)
 }
 
 func podMetrics(ctx context.Context, pod string) (map[string][]sample, error) {
@@ -226,20 +353,29 @@ func podMetrics(ctx context.Context, pod string) (map[string][]sample, error) {
 	metrics := make(map[string][]sample, len(families))
 	for name, family := range families {
 		for _, metric := range family.Metric {
-			if metric.GetGauge() == nil {
-				return nil, fmt.Errorf("%s is not a gauge", name)
+			var value float64
+			if name == "local_pvc_scrape_errors_total" {
+				if family.GetType().String() != "COUNTER" || metric.GetCounter() == nil {
+					return nil, fmt.Errorf("%s is not a counter", name)
+				}
+				value = metric.GetCounter().GetValue()
+			} else {
+				if family.GetType().String() != "GAUGE" || metric.GetGauge() == nil {
+					return nil, fmt.Errorf("%s is not a gauge", name)
+				}
+				value = metric.GetGauge().GetValue()
 			}
 			labels := make(map[string]string, len(metric.Label))
 			for _, label := range metric.Label {
 				labels[label.GetName()] = label.GetValue()
 			}
-			metrics[name] = append(metrics[name], sample{labels, metric.GetGauge().GetValue()})
+			metrics[name] = append(metrics[name], sample{labels, value})
 		}
 	}
 	return metrics, nil
 }
 
-func checkMetrics(metrics map[string][]sample, previous float64, volumes []volumeUsage) (float64, error) {
+func checkMetrics(metrics map[string][]sample, previous float64, volumes []volumeUsage, wantErrors float64) (float64, error) {
 	timestamp, err := metricValue(metrics, "last_scrape_timestamp_seconds", nil)
 	if err != nil {
 		return 0, err
@@ -254,15 +390,15 @@ func checkMetrics(metrics map[string][]sample, previous float64, volumes []volum
 	if !(duration > 0) {
 		return 0, fmt.Errorf("scrape duration = %v, want positive seconds", duration)
 	}
-	scrapeErrors, err := metricValue(metrics, "scrape_errors_total", nil)
-	if err != nil {
+	if err := checkMetricValues(metrics, nil, map[string]float64{
+		"scrape_errors_total": wantErrors, "discovery_success": 1, "scrape_success": 1,
+		"scrape_volumes": float64(len(volumes)), "last_scrape_attempt_timestamp_seconds": timestamp,
+	}); err != nil {
 		return 0, err
 	}
-	if scrapeErrors != 0 {
-		return 0, fmt.Errorf("scrape errors = %v, want zero", scrapeErrors)
-	}
 
-	for _, suffix := range volumeMetrics {
+	volumeHealth := []string{"volume_scrape_success", "volume_last_success_timestamp_seconds", "volume_scrape_duration_seconds"}
+	for _, suffix := range append(volumeHealth, volumeMetrics...) {
 		name := "local_pvc_" + suffix
 		if got := len(metrics[name]); got != len(volumes) {
 			return 0, fmt.Errorf("%s has %d samples, want %d: %v", name, got, len(volumes), metrics[name])
@@ -271,6 +407,13 @@ func checkMetrics(metrics map[string][]sample, previous float64, volumes []volum
 	for _, volume := range volumes {
 		if err := checkVolumeMetrics(metrics, volume); err != nil {
 			return 0, err
+		}
+		if err := checkMetricValues(metrics, volume.labels, map[string]float64{"volume_scrape_success": 1}); err != nil {
+			return 0, err
+		}
+		success, err := metricValue(metrics, "volume_last_success_timestamp_seconds", volume.labels)
+		if err != nil || success <= 0 || success > timestamp {
+			return 0, fmt.Errorf("volume %v: invalid success timestamp %.0f: %v", volume.labels, success, err)
 		}
 	}
 	return timestamp, nil
@@ -303,6 +446,19 @@ func checkVolumeMetrics(metrics map[string][]sample, volume volumeUsage) error {
 	}
 	if !(total > 0 && free >= 0 && free <= total) {
 		return fmt.Errorf("filesystem inodes%v: got total=%v free=%v, want positive total and free within [0,total]", volume.labels, total, free)
+	}
+	return nil
+}
+
+func checkMetricValues(metrics map[string][]sample, labels map[string]string, want map[string]float64) error {
+	for suffix, value := range want {
+		got, err := metricValue(metrics, suffix, labels)
+		if err != nil {
+			return err
+		}
+		if got != value {
+			return fmt.Errorf("local_pvc_%s%v = %v, want %v", suffix, labels, got, value)
+		}
 	}
 	return nil
 }
@@ -341,4 +497,42 @@ func runKubectl(ctx context.Context, stdin string, args ...string) ([]byte, erro
 		return nil, fmt.Errorf("kubectl %s: %w\n%s%s", strings.Join(args, " "), err, output, stderr.String())
 	}
 	return output, nil
+}
+
+func TestCollectorDurationRendering(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		flags     []string
+		discovery string
+		stale     string
+		rejected  string
+	}{
+		{name: "defaults", discovery: "1m", stale: "30m"},
+		{name: "overrides", flags: []string{"--set-string", "discoveryTimeout=5s,maxStaleAge=1h30m"}, discovery: "5s", stale: "1h30m"},
+		{name: "missing keys in reused values", flags: []string{"--set", "discoveryTimeout=null,maxStaleAge=null"}, discovery: "1m", stale: "30m"},
+		{name: "invalid discovery timeout", flags: []string{"--set-string", "discoveryTimeout=soon"}, rejected: "discoveryTimeout"},
+		{name: "zero stale age", flags: []string{"--set-string", "maxStaleAge=0s"}, rejected: "maxStaleAge"},
+		{name: "negative stale age", flags: []string{"--set-string", "maxStaleAge=-1m"}, rejected: "maxStaleAge"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			args := append([]string{"template", "pvc-exporter", "../../charts/local-pvc-exporter"}, tt.flags...)
+			output, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput()
+			if tt.rejected != "" {
+				if err == nil || !bytes.Contains(output, []byte(tt.rejected)) {
+					t.Fatalf("helm template = %v, want validation error for %s: %s", err, tt.rejected, output)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("helm template: %v: %s", err, output)
+			}
+			for _, arg := range []string{"--discovery-timeout=" + tt.discovery, "--max-stale-age=" + tt.stale} {
+				if !strings.Contains(string(output), "- "+arg+"\n") {
+					t.Errorf("rendered DaemonSet has no %s argument", arg)
+				}
+			}
+		})
+	}
 }

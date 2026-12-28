@@ -263,7 +263,7 @@ func TestDiscover(t *testing.T) {
 				wantPath = filepath.Join(hostRoot, tt.wantPath)
 			}
 			want := []Volume{{
-				PVCName: "test-claim", Namespace: "workloads", PVName: "test-pv",
+				PVCName: "test-claim", PVCUID: "test-uid", Namespace: "workloads", PVName: "test-pv", PVUID: "test-pv-uid",
 				StorageClass: tt.wantClass, NodeName: node, VolumeType: tt.wantType,
 				HostPath: wantPath, CapacityBytes: 12 * 1024 * 1024,
 			}}
@@ -279,6 +279,14 @@ func TestDiscoverEmpty(t *testing.T) {
 	volumes, err := New(client, "worker-1", t.TempDir(), "/", false).Discover(t.Context())
 	if err != nil || len(volumes) != 0 {
 		t.Errorf("Discover() = %+v, %v, want no volumes or error", volumes, err)
+	}
+}
+
+func TestDiscoverMissingHostRoot(t *testing.T) {
+	client := kube.NewWithClientset(fake.NewSimpleClientset())
+	volumes, err := New(client, "worker-1", filepath.Join(t.TempDir(), "missing"), "/", false).Discover(t.Context())
+	if volumes != nil || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "open host root") {
+		t.Errorf("Discover() = %+v, %v, want host root discovery error", volumes, err)
 	}
 }
 
@@ -335,7 +343,7 @@ func boundHostPath(name, path string) (*corev1.PersistentVolume, *corev1.Persist
 	uid := types.UID(name + "-uid")
 	class := "claim-class"
 	pv := &corev1.PersistentVolume{
-		ObjectMeta: metav1.ObjectMeta{Name: name + "-pv"},
+		ObjectMeta: metav1.ObjectMeta{Name: name + "-pv", UID: types.UID(name + "-pv-uid")},
 		Spec: corev1.PersistentVolumeSpec{
 			Capacity:               corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("12Mi")},
 			PersistentVolumeSource: corev1.PersistentVolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: path}},
