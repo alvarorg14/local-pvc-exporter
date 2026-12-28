@@ -1,0 +1,114 @@
+name: Renovate Approval
+
+on:
+  workflow_run:
+    workflows: [CI, Vulnerability Scan, PR Policy, Renovate Policy]
+    types: [completed]
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Optional pull request number (leave blank to reconcile all open PRs)
+        type: string
+      dry_run:
+        description: Evaluate without submitting reviews
+        type: boolean
+        default: true
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: read
+  statuses: read
+
+concurrency:
+  group: renovate-approval
+  cancel-in-progress: false
+
+env:
+  GH_PROMPT_DISABLED: '1'
+  RENOVATE_APPROVAL_MODE: ${{ vars.RENOVATE_APPROVAL_MODE }}
+  RENOVATE_APPROVER_APP_SLUG: ${{ vars.RENOVATE_APPROVER_APP_SLUG }}
+  MANUAL_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
+jobs:
+  evaluate:
+    if: github.repository == 'alvarorg14/local-pvc-exporter' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      candidates: ${{ steps.evaluate.outputs.candidates }}
+    steps:
+      - name: Check out protected main revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Discover and evaluate pull requests
+        id: evaluate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: python3 .github/scripts/renovate-approval.py discover
+
+  approve:
+    needs: evaluate
+    if: >-
+      github.repository == 'alvarorg14/local-pvc-exporter' && github.ref == 'refs/heads/main' &&
+      vars.RENOVATE_APPROVAL_MODE == 'enabled' && ! (github.event_name == 'workflow_dispatch' && inputs.dry_run) &&
+      needs.evaluate.outputs.candidates != '' && needs.evaluate.outputs.candidates != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: renovate-approval
+    steps:
+      - name: Check out protected main revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Recheck eligible revisions before requesting a token
+        id: preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATES: ${{ needs.evaluate.outputs.candidates }}
+        run: python3 .github/scripts/renovate-approval.py preflight
+
+      - name: Check App authentication configuration
+        if: steps.preflight.outputs.candidates != '' && steps.preflight.outputs.candidates != '[]'
+        env:
+          APP_CLIENT_ID: ${{ vars.RENOVATE_APPROVER_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.RENOVATE_APPROVER_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$APP_CLIENT_ID" || -z "$APP_PRIVATE_KEY" ]]; then
+            echo '::error::Configure the approver Client ID and the renovate-approval environment private key.'
+            echo '- **Authentication error**. The approver Client ID or environment private key is missing.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Create repository-scoped approver token
+        id: app
+        if: steps.preflight.outputs.candidates != '' && steps.preflight.outputs.candidates != '[]'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RENOVATE_APPROVER_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APPROVER_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: local-pvc-exporter
+          permission-pull-requests: write
+
+      - name: Revalidate and approve exact revisions
+        if: steps.app.outcome == 'success' && vars.RENOVATE_APPROVAL_MODE == 'enabled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATES: ${{ steps.preflight.outputs.candidates }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          TOKEN_APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: python3 .github/scripts/renovate-approval.py approve
+
+      - name: Summarize App authentication failure
+        if: failure() && steps.app.outcome == 'failure'
+        run: echo '- **Authentication error**. See the App token step for details.' >> "$GITHUB_STEP_SUMMARY"

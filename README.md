@@ -238,7 +238,7 @@ Contributions are welcome! Issues and pull requests help make this project bette
 
 ## Releases
 
-Routine compatible dependency updates merge after required checks and human approval. The Monday release workflow publishes eligible changes. Current automated releases include Linux AMD64 and ARM64 archives, SHA-256 checksums, and binary and container SPDX SBOMs, with a matching image and Helm chart on GHCR. See [GitHub Releases](https://github.com/alvarorg14/local-pvc-exporter/releases) and [the maintenance guide](MAINTENANCE.md).
+Routine compatible dependency updates merge after required checks and an approving review. The approver GitHub App can supply the review for eligible Renovate PRs when automatic approval is enabled. Other PRs require human review. The Monday release workflow publishes eligible changes. Current automated releases include Linux AMD64 and ARM64 archives, SHA-256 checksums, and binary and container SPDX SBOMs, with a matching image and Helm chart on GHCR. See [GitHub Releases](https://github.com/alvarorg14/local-pvc-exporter/releases) and [the maintenance guide](MAINTENANCE.md).
 
 ## 🔒 Security
 
