@@ -20,7 +20,10 @@
           "enum": ["Always", "IfNotPresent", "Never"]
         }
       },
-      "required": ["repository", "pullPolicy"]
+      "required": [
+        "repository",
+        "pullPolicy"
+      ]
     },
     "imagePullSecrets": {
       "type": "array",
@@ -31,7 +34,9 @@
             "type": "string"
           }
         },
-        "required": ["name"]
+        "required": [
+          "name"
+        ]
       }
     },
     "nameOverride": {
@@ -112,47 +117,79 @@
       "properties": {
         "requireHostPathNodeAffinity": {
           "type": "boolean"
+        },
+        "includeNamespaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/filterEntry"
+          }
+        },
+        "excludeNamespaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/filterEntry"
+          }
+        },
+        "includeStorageClasses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/filterEntry"
+          }
+        },
+        "excludeStorageClasses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/filterEntry"
+          }
+        },
+        "volumeTypes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["hostpath", "local"]
+          }
+        },
+        "includePaths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/filterPath"
+          }
+        },
+        "excludePaths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/filterPath"
+          }
         }
-      },
-      "required": ["requireHostPathNodeAffinity"]
+      }
     },
     "metricPrefix": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*$"
     },
     "scrapeInterval": {
-      "type": "string"
+      "$ref": "#/definitions/positiveDuration"
     },
     "discoveryTimeout": {
-      "description": "Positive timeout for volume discovery.",
-      "default": "1m",
-      "type": "string",
-      "pattern": "^\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+$",
-      "not": {
-        "pattern": "^\\+?([0.]+(ns|us|µs|μs|ms|s|m|h))+$"
-      }
+      "$ref": "#/definitions/positiveDuration"
     },
     "maxStaleAge": {
-      "description": "Positive maximum age of exposed storage measurements.",
-      "default": "30m",
-      "type": "string",
-      "pattern": "^\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+$",
-      "not": {
-        "pattern": "^\\+?([0.]+(ns|us|µs|μs|ms|s|m|h))+$"
-      }
+      "$ref": "#/definitions/positiveDuration"
     },
     "unit": {
       "type": "string",
       "enum": ["bytes", "kib", "mib", "gib"]
     },
     "listenAddress": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^([A-Za-z0-9_.-]*|\\[[0-9A-Fa-f:.]+(%[^\\s\\[\\]:]+)?\\]):[0-9]+$"
     },
     "duConcurrency": {
       "type": "integer",
       "minimum": 1
     },
     "duTimeout": {
-      "type": "string"
+      "$ref": "#/definitions/positiveDuration"
     },
     "service": {
       "type": "object",
@@ -194,6 +231,21 @@
         },
         "namespace": {
           "type": "string"
+        },
+        "honorLabels": {
+          "type": "boolean"
+        },
+        "relabelings": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "metricRelabelings": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
         }
       }
     },
@@ -215,6 +267,112 @@
       "type": "array",
       "items": {
         "type": "object"
+      }
+    },
+    "hostRootRecursiveReadOnly": {
+      "type": "string",
+      "enum": ["", "Disabled", "IfPossible", "Enabled"]
+    },
+    "probes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "liveness": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "initialDelaySeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "periodSeconds": {
+              "$ref": "#/definitions/positiveProbeValue"
+            },
+            "timeoutSeconds": {
+              "$ref": "#/definitions/positiveProbeValue"
+            },
+            "failureThreshold": {
+              "$ref": "#/definitions/positiveProbeValue"
+            }
+          }
+        },
+        "readiness": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "initialDelaySeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "periodSeconds": {
+              "$ref": "#/definitions/positiveProbeValue"
+            },
+            "timeoutSeconds": {
+              "$ref": "#/definitions/positiveProbeValue"
+            },
+            "failureThreshold": {
+              "$ref": "#/definitions/positiveProbeValue"
+            },
+            "successThreshold": {
+              "$ref": "#/definitions/positiveProbeValue"
+            }
+          }
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "ingressFrom": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "namespaceSelector": {
+                "type": "object"
+              },
+              "podSelector": {
+                "type": "object"
+              },
+              "ipBlock": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "positiveDuration": {
+      "type": "string",
+      "pattern": "^\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+$",
+      "not": {
+        "pattern": "^\\+?([0.]+(ns|us|µs|μs|ms|s|m|h))+$"
+      }
+    },
+    "positiveProbeValue": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "filterEntry": {
+      "type": "string",
+      "pattern": "\\S",
+      "not": {
+        "pattern": ",|\u0000"
+      }
+    },
+    "filterPath": {
+      "type": "string",
+      "pattern": "^\\s*/",
+      "not": {
+        "pattern": "(^|/)\\.\\.(/|\\s*$)|,|\u0000"
       }
     }
   }

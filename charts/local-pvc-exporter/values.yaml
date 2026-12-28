@@ -1,4 +1,4 @@
-# -- Number of DaemonSet pods. Ignored: the chart deploys a DaemonSet, one pod per node.
+# -- Retained for compatibility. DaemonSet scheduling determines the Pod count.
 replicaCount: 1
 
 image:
@@ -70,10 +70,26 @@ affinity: {}
 hostRoot: /host
 # -- Host path mounted read-only at hostRoot (maps to `--host-root-mount-path`)
 hostRootMountPath: /
+# -- Recursive read-only mode for the host mount. Empty omits the field. Allowed values are Disabled, IfPossible, and Enabled
+hostRootRecursiveReadOnly: ""
 
 discovery:
   # -- Require matching node affinity on hostPath PersistentVolumes
   requireHostPathNodeAffinity: false
+  # -- PVC namespaces to include. Empty allows all namespaces
+  includeNamespaces: []
+  # -- PVC namespaces to exclude
+  excludeNamespaces: []
+  # -- Resolved StorageClasses to include. Use `@none` for classless volumes
+  includeStorageClasses: []
+  # -- Resolved StorageClasses to exclude. Use `@none` for classless volumes
+  excludeStorageClasses: []
+  # -- Volume types to include (`hostpath`, `local`). Empty allows both
+  volumeTypes: []
+  # -- Original host directories to include. Each path matches itself and its descendants
+  includePaths: []
+  # -- Original host directories to exclude. Each path matches itself and its descendants
+  excludePaths: []
 
 # -- Prefix for all exported metrics (maps to `--metric-prefix`)
 metricPrefix: local_pvc
@@ -85,12 +101,34 @@ discoveryTimeout: 1m
 maxStaleAge: 30m
 # -- Output unit for capacity metrics: `bytes`, `kib`, `mib`, `gib` (maps to `--unit`)
 unit: bytes
-# -- HTTP listen address for metrics and health endpoints (maps to `--listen-address`)
+# -- HTTP listen address for metrics and health endpoints. Its TCP port sets the named container port (maps to `--listen-address`)
 listenAddress: ":8080"
 # -- Maximum concurrent du operations per scrape (maps to `--du-concurrency`)
 duConcurrency: 4
 # -- Timeout for a single du operation (maps to `--du-timeout`)
 duTimeout: 10m
+
+probes:
+  liveness:
+    # -- Seconds before starting liveness probes
+    initialDelaySeconds: 10
+    # -- Seconds between liveness probes
+    periodSeconds: 30
+    # -- HTTP timeout in seconds for each liveness probe
+    timeoutSeconds: 1
+    # -- Consecutive liveness failures before restarting the container
+    failureThreshold: 3
+  readiness:
+    # -- Seconds before starting readiness probes
+    initialDelaySeconds: 5
+    # -- Seconds between readiness probes
+    periodSeconds: 10
+    # -- HTTP timeout in seconds for each readiness probe
+    timeoutSeconds: 1
+    # -- Consecutive readiness failures before marking the Pod unready
+    failureThreshold: 3
+    # -- Consecutive readiness successes before marking the Pod ready
+    successThreshold: 1
 
 service:
   # -- Kubernetes Service type
@@ -107,16 +145,28 @@ serviceMonitor:
   interval: 30s
   # -- Scrape timeout for the ServiceMonitor
   scrapeTimeout: 10s
+  # -- Preserve exporter labels when they conflict with target labels, subject to Prometheus overrideHonorLabels
+  honorLabels: false
+  # -- Prometheus Operator target relabeling rules
+  relabelings: []
+  # -- Prometheus Operator metric relabeling rules applied before ingestion
+  metricRelabelings: []
   # -- Additional labels for the ServiceMonitor (e.g. release label for Prometheus Operator)
   labels: {}
   # -- Namespace for the ServiceMonitor. Defaults to the release namespace when empty
   namespace: ""
 
+networkPolicy:
+  # -- Restrict ingress to exporter Pods using a NetworkPolicy
+  enabled: false
+  # -- Standard Kubernetes NetworkPolicy peers allowed to reach the exporter HTTP port. Empty allows no ingress under this policy
+  ingressFrom: []
+
 rbac:
   # -- Create ClusterRole and ClusterRoleBinding for PV/PVC/node discovery
   create: true
 
-# -- Extra command-line arguments passed to the exporter
+# -- Extra exporter arguments. Set listenAddress, hostRoot, and hostRootMountPath through their chart values
 extraArgs: []
-# -- Extra environment variables for the exporter container
+# -- Extra environment variables for the exporter container. Explicit arguments take precedence
 extraEnv: []

@@ -24,22 +24,42 @@ helm template local-pvc-exporter ./charts/local-pvc-exporter --set-string image.
 
 The chart measures bound filesystem-mode `hostPath` and `local` PVs. Local PVs and hostPath PVs with configured affinity must match the Node. By default, hostPath PVs without affinity are discovered on each node where the data directory exists and can be opened. Use strict discovery to require affinity and target the actual storage node to avoid duplicate metrics.
 
-For k3s, the values below mount the storage subtree read-only and enable strict discovery. Adjust the subtree to match your PV paths, and configure matching affinity on the hostPath PVs you want to monitor.
+For k3s, limit the read-only mount to the storage subtree and select its StorageClass. Use the actual host path. Enable strict hostPath affinity if the selected PVs provide valid required node affinity.
 
 ```yaml
-hostRoot: /host
 hostRootMountPath: /var/lib/rancher/k3s/storage
 discovery:
-  requireHostPathNodeAffinity: true
+  includeStorageClasses: [local-path]
+  volumeTypes: [hostpath]
 ```
 
+All configured categories must match. Within each include list, any match suffices and an empty list allows all values. Exclusion wins. Namespaces and resolved StorageClasses match exactly. `@none` selects PVCs whose resolved StorageClass is empty. Absolute path filters match declared node-side paths and their descendants by directory component. They reduce collection work. Use the actual read-only host mount to restrict filesystem visibility.
+
 The chart grants `list` on PVs and PVCs and `get` on Nodes. If you supply your own RBAC, grant these same read-only permissions. See the [discovery and troubleshooting guide](../../README.md#node-placement) for binding, path, and affinity details.
+
+## Configuration and upgrades
+
+Chart-generated CLI flags take precedence over `extraEnv`. Use the first-class chart values when available. `extraArgs` is appended and can override non-conflicting flags. Set `listenAddress`, `hostRoot`, and `hostRootMountPath` through their chart values so the Pod specification and exporter settings agree. Migrate overrides for these settings out of `extraArgs` before upgrading.
+
+Nonempty discovery lists render as comma-separated arguments, so use list entries without commas. Empty lists omit their arguments and use the exporter defaults unless you set the corresponding flag or environment variable. The exporter validates effective values at startup. Remove an invalid setting to use its default or provide a valid value. Use the paired exporter image version when enabling filters.
+
+## HTTP and Prometheus
+
+`listenAddress` sets the container port and `service.port` sets the Service port. For `listenAddress: ":9090"` and `service.port: 8080`, the Service listens on 8080 and forwards to 9090 through `http-metrics`. The two health probes use the named container port. The ServiceMonitor uses the named Service port. Set the probe timings under `probes.liveness` and `probes.readiness`.
+
+Enable `serviceMonitor.honorLabels` to preserve conflicting exporter labels, such as a PVC's `namespace`, when the Prometheus instance permits it. Prometheus Operator's `overrideHonorLabels` can force conflict renaming. Enabling this value can change stored series labels. The chart passes relabeling lists directly to the endpoint as `relabelings` and `metricRelabelings`. Keep `serviceMonitor.scrapeTimeout` at or below `serviceMonitor.interval`. Prometheus reads cached data independently of the exporter's background `scrapeInterval` and the per-volume `duTimeout`. [Prometheus Operator API](https://prometheus-operator.dev/docs/api-reference/api/)
+
+## Optional deployment security
+
+The chart can create an ingress-only NetworkPolicy. Set `networkPolicy.ingressFrom` to standard peers that match your scrapers. The policy uses the container port. An empty peer list allows no ingress under this policy. Enforcement requires a supporting network plugin. Other matching policies are additive, and node-originated traffic follows Kubernetes and network plugin semantics. [Kubernetes NetworkPolicies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+
+`hostRootRecursiveReadOnly` defaults to empty and omits the field. `Disabled` uses ordinary read-only behavior. `IfPossible` requests recursive read-only with fallback. `Enabled` requires support and may prevent Pods from starting on an unsupported runtime. Recursive read-only mounts are stable since Kubernetes 1.33 and need kernel and runtime support. [Kubernetes volume mounts](https://kubernetes.io/docs/concepts/storage/volumes/#recursive-read-only-mounts)
 
 ## Collector health and freshness
 
 `discoveryTimeout` defaults to `1m` and covers the entire discovery phase, including Kubernetes requests. `duTimeout` applies to each measurement from the time a worker starts it.
 
-`maxStaleAge` defaults to `30m`. Recent successful storage samples can survive temporary failures, and are omitted once they reach this age. Increase it if long scrape intervals or large volumes can leave healthy samples older than the default. Use positive Go durations for both settings. An upgrade that reuses values from an earlier chart receives these defaults.
+`maxStaleAge` defaults to `30m`. Recent successful storage samples can survive temporary failures, and are omitted once they reach this age. A short freshness limit with a long interval or long-running collections can expire samples between successful collections. Use positive Go durations for both settings. An upgrade that reuses values from an earlier chart receives these defaults.
 
 The DaemonSet becomes ready after its first completed cycle with successful discovery, including cycles that discover zero volumes or have individual measurement failures. Check the [exporter health metrics](../../README.md#exporter-health) to monitor later cycles.
 

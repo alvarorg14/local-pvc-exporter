@@ -240,7 +240,7 @@ func TestDiscover(t *testing.T) {
 				corev1.LabelHostname: hostname,
 			}}}
 			client := fake.NewSimpleClientset(pv, pvc, unrelated, currentNode)
-			got, err := New(kube.NewWithClientset(client), node, hostRoot, "/", tt.strict).Discover(t.Context())
+			got, err := New(kube.NewWithClientset(client), node, hostRoot, "/", tt.strict, Filters{}).Discover(t.Context())
 			for _, action := range client.Actions() {
 				if action.Matches("list", "storageclasses") || action.GetResource().Resource == "pods" {
 					t.Errorf("unexpected API request: %v", action)
@@ -276,7 +276,7 @@ func TestDiscover(t *testing.T) {
 
 func TestDiscoverEmpty(t *testing.T) {
 	client := kube.NewWithClientset(fake.NewSimpleClientset())
-	volumes, err := New(client, "worker-1", t.TempDir(), "/", false).Discover(t.Context())
+	volumes, err := New(client, "worker-1", t.TempDir(), "/", false, Filters{}).Discover(t.Context())
 	if err != nil || len(volumes) != 0 {
 		t.Errorf("Discover() = %+v, %v, want no volumes or error", volumes, err)
 	}
@@ -284,7 +284,7 @@ func TestDiscoverEmpty(t *testing.T) {
 
 func TestDiscoverMissingHostRoot(t *testing.T) {
 	client := kube.NewWithClientset(fake.NewSimpleClientset())
-	volumes, err := New(client, "worker-1", filepath.Join(t.TempDir(), "missing"), "/", false).Discover(t.Context())
+	volumes, err := New(client, "worker-1", filepath.Join(t.TempDir(), "missing"), "/", false, Filters{}).Discover(t.Context())
 	if volumes != nil || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "open host root") {
 		t.Errorf("Discover() = %+v, %v, want host root discovery error", volumes, err)
 	}
@@ -304,7 +304,7 @@ func TestDiscoverAPIErrors(t *testing.T) {
 			client.PrependReactor("list", tt.resource, func(kubetesting.Action) (bool, runtime.Object, error) {
 				return true, nil, apiError
 			})
-			volumes, err := New(kube.NewWithClientset(client), "worker-1", t.TempDir(), "/", false).Discover(t.Context())
+			volumes, err := New(kube.NewWithClientset(client), "worker-1", t.TempDir(), "/", false, Filters{}).Discover(t.Context())
 			if !errors.Is(err, apiError) || !strings.Contains(err.Error(), tt.message) || volumes != nil {
 				t.Errorf("Discover() = %+v, %v, want nil volumes and wrapped %s error", volumes, err, tt.message)
 			}
@@ -401,7 +401,7 @@ func TestDiscoverNodeAffinityAcrossNodes(t *testing.T) {
 				"storage.example.com/type": tt.storage,
 			}}}
 			client := fake.NewSimpleClientset(node, hostPV, hostClaim, localPV, localClaim, invalidPV, invalidClaim)
-			discoverer := New(kube.NewWithClientset(client), tt.node, root, "/var/data", false)
+			discoverer := New(kube.NewWithClientset(client), tt.node, root, "/var/data", false, Filters{})
 			volumes, err := discoverer.Discover(t.Context())
 			if err != nil || len(volumes) != tt.want {
 				t.Fatalf("Discover() = %+v, %v, want %d volumes", volumes, err, tt.want)
@@ -428,7 +428,7 @@ func TestDiscoverRequiredNodeAPIFailure(t *testing.T) {
 	client.PrependReactor("get", "nodes", func(kubetesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apiErr
 	})
-	volumes, err := New(kube.NewWithClientset(client), "node", t.TempDir(), "/", false).Discover(t.Context())
+	volumes, err := New(kube.NewWithClientset(client), "node", t.TempDir(), "/", false, Filters{}).Discover(t.Context())
 	if volumes != nil || !errors.Is(err, apiErr) || !strings.Contains(err.Error(), `get node "node" for affinity of PV "placed-pv"`) {
 		t.Errorf("Discover() = %+v, %v, want no results and a wrapped Node error", volumes, err)
 	}
@@ -437,7 +437,7 @@ func TestDiscoverRequiredNodeAPIFailure(t *testing.T) {
 func TestDiscoverClaimDeletion(t *testing.T) {
 	pv, pvc := boundHostPath("existing", "/")
 	client := fake.NewSimpleClientset(pv, pvc)
-	discoverer := New(kube.NewWithClientset(client), "node", t.TempDir(), "/", false)
+	discoverer := New(kube.NewWithClientset(client), "node", t.TempDir(), "/", false, Filters{})
 	volumes, err := discoverer.Discover(t.Context())
 	if err != nil || len(volumes) != 1 {
 		t.Fatalf("Discover before deletion = %+v, %v, want existing claim", volumes, err)

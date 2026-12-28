@@ -5,6 +5,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/prometheus/common/expfmt"
 	"github.com/prometheus/common/model"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -83,8 +85,39 @@ func TestPVCLifecycle(t *testing.T) {
 	workerScrape = awaitMetrics(t, worker, workerScrape, append(volumeExpectations(workerNode, grown), legacy), 0)
 	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal, 0)
 
+	t.Log("Filtering designated paths and using separate container and Service ports")
+	const containerPort, servicePort = 9090, 8181
+	upgradeExporter(t, "--set-string", fmt.Sprintf("listenAddress=:%d", containerPort),
+		"--set", fmt.Sprintf("service.port=%d", servicePort),
+		"--set-json", `discovery.includeNamespaces=["pvc-integration"]`,
+		"--set-json", fmt.Sprintf(`discovery.excludePaths=[%q,%q]`, hostMountPath+"/legacy", hostMountPath+"/local-control"))
+	worker, control = exporterPod(t, workerNode), exporterPod(t, controlNode)
+	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, grown), 0)
+	controlScrape = awaitMetrics(t, control, controlScrape, nil, 0)
+	if worker.port != containerPort || control.port != containerPort {
+		t.Fatalf("want container port %d, got worker %d and control %d", containerPort, worker.port, control.port)
+	}
+	for _, endpoint := range []string{"healthz", "readyz"} {
+		body := kubectl(t, "", "get", "--raw", worker.proxyPath(endpoint))
+		if strings.TrimSpace(body) != "ok" {
+			t.Errorf("%s on port %d = %q, want ok", endpoint, worker.port, body)
+		}
+	}
+	serviceURL := fmt.Sprintf("http://pvc-exporter:%d/metrics", servicePort)
+	body := kubectl(t, "", "exec", "writer-hostpath", "--", "wget", "-T", "10", "-qO-", serviceURL)
+	if !strings.Contains(body, "\nlocal_pvc_scrape_success 1\n") {
+		t.Fatalf("Service request to %s did not return a successful scrape: %s", serviceURL, body)
+	}
+
+	t.Log("Clearing the filters and checking that the previously excluded claims return")
+	upgradeExporter(t, "--set-json", "discovery.includeNamespaces=[]", "--set-json", "discovery.excludePaths=[]")
+	worker, control = exporterPod(t, workerNode), exporterPod(t, controlNode)
+	workerScrape = awaitMetrics(t, worker, workerScrape, append(volumeExpectations(workerNode, grown), legacy), 0)
+	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal, 0)
+
 	t.Log("Restricting the host mount and enabling strict HostPath discovery")
-	upgradeExporter(t)
+	upgradeExporter(t, "--set-string", "hostRootMountPath="+hostMountPath,
+		"--set", "discovery.requireHostPathNodeAffinity=true")
 	worker, control = exporterPod(t, workerNode), exporterPod(t, controlNode)
 	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, grown), 0)
 	controlScrape = awaitMetrics(t, control, controlScrape, controlLocal, 0)
@@ -108,15 +141,38 @@ func TestPVCLifecycle(t *testing.T) {
 	awaitMetrics(t, control, controlScrape, nil, 0)
 }
 
-func exporterPod(t *testing.T, node string) string {
+type exporterEndpoint struct {
+	pod  string
+	port int32
+}
+
+func (e exporterEndpoint) proxyPath(endpoint string) string {
+	return fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:%d/proxy/%s", namespace, e.pod, e.port, endpoint)
+}
+
+func exporterPod(t *testing.T, node string) exporterEndpoint {
 	t.Helper()
 	output := kubectl(t, "", "get", "pods", "-l", "app.kubernetes.io/instance=pvc-exporter",
-		"--field-selector=spec.nodeName="+node, "-o", "jsonpath={.items[*].metadata.name}")
-	pods := strings.Fields(output)
-	if len(pods) != 1 {
-		t.Fatalf("want exactly one exporter pod on %s, got %q", node, output)
+		"--field-selector=spec.nodeName="+node, "-o", "json")
+	var pods corev1.PodList
+	if err := json.Unmarshal([]byte(output), &pods); err != nil {
+		t.Fatal(err)
 	}
-	return pods[0]
+	if len(pods.Items) != 1 {
+		t.Fatalf("want exactly one exporter pod on %s, got %d", node, len(pods.Items))
+	}
+	pod := pods.Items[0]
+	for _, container := range pod.Spec.Containers {
+		if container.Name == "exporter" {
+			for _, port := range container.Ports {
+				if port.Name == "http-metrics" {
+					return exporterEndpoint{pod: pod.Name, port: port.ContainerPort}
+				}
+			}
+		}
+	}
+	t.Fatalf("missing http-metrics port for %s", pod.Name)
+	return exporterEndpoint{}
 }
 
 func writeVolumes(t *testing.T, mib int) map[string]int64 {
@@ -189,13 +245,12 @@ func emptyVolumeExpectation(t *testing.T, node, claim, volumeType string) volume
 	return expectedVolume(node, claim, volumeType, blocks*512, 1)
 }
 
-func upgradeExporter(t *testing.T) {
+func upgradeExporter(t *testing.T, values ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "helm", "upgrade", "pvc-exporter", "../../charts/local-pvc-exporter",
-		"--namespace", namespace, "--reuse-values", "--set-string", "hostRootMountPath="+hostMountPath,
-		"--set", "discovery.requireHostPathNodeAffinity=true").CombinedOutput()
+	args := []string{"upgrade", "pvc-exporter", "../../charts/local-pvc-exporter", "--namespace", namespace, "--reuse-values"}
+	output, err := exec.CommandContext(ctx, "helm", append(args, values...)...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("helm upgrade: %v: %s", err, output)
 	}
@@ -207,7 +262,7 @@ type sample struct {
 	value  float64
 }
 
-func awaitMetrics(t *testing.T, pod string, previous float64, volumes []volumeUsage, wantErrors float64) float64 {
+func awaitMetrics(t *testing.T, pod exporterEndpoint, previous float64, volumes []volumeUsage, wantErrors float64) float64 {
 	t.Helper()
 	var timestamp float64
 	awaitObservation(t, pod, func(metrics map[string][]sample) error {
@@ -218,7 +273,7 @@ func awaitMetrics(t *testing.T, pod string, previous float64, volumes []volumeUs
 	return timestamp
 }
 
-func awaitObservation(t *testing.T, pod string, check func(map[string][]sample) error) map[string][]sample {
+func awaitObservation(t *testing.T, pod exporterEndpoint, check func(map[string][]sample) error) map[string][]sample {
 	t.Helper()
 	var observed map[string][]sample
 	var lastObservation, lastRequestErr error
@@ -237,12 +292,12 @@ func awaitObservation(t *testing.T, pod string, check func(map[string][]sample) 
 	})
 	if err != nil {
 		t.Fatalf("%s metrics did not converge: %v (last metric observation: %v, last request error: %v)",
-			pod, err, lastObservation, lastRequestErr)
+			pod.pod, err, lastObservation, lastRequestErr)
 	}
 	return observed
 }
 
-func verifyMeasurementRecovery(t *testing.T, pod, node string, previous float64, volumes []volumeUsage) (float64, float64) {
+func verifyMeasurementRecovery(t *testing.T, pod exporterEndpoint, node string, previous float64, volumes []volumeUsage) (float64, float64) {
 	t.Helper()
 	t.Log("Renaming the test-owned local volume directory to induce a measurement failure")
 	labels := expectedVolume(node, "local", "local", 0, 0).labels
@@ -379,9 +434,8 @@ func verifyMeasurementRecovery(t *testing.T, pod, node string, previous float64,
 	return get(recovered, "last_scrape_timestamp_seconds", nil), get(recovered, "scrape_errors_total", nil)
 }
 
-func podMetrics(ctx context.Context, pod string) (map[string][]sample, error) {
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:8080/proxy/metrics", namespace, pod)
-	output, err := runKubectl(ctx, "", "--request-timeout=5s", "get", "--raw", path)
+func podMetrics(ctx context.Context, pod exporterEndpoint) (map[string][]sample, error) {
+	output, err := runKubectl(ctx, "", "--request-timeout=5s", "get", "--raw", pod.proxyPath("metrics"))
 	if err != nil {
 		return nil, err
 	}

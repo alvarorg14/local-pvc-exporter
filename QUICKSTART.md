@@ -30,8 +30,11 @@ helm upgrade local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-export
   --version X.Y.Z \
   --namespace monitoring \
   --reuse-values \
-  --set serviceMonitor.enabled=true
+  --set serviceMonitor.enabled=true \
+  --set serviceMonitor.honorLabels=true
 ```
+
+`honorLabels` preserves the exporter's PVC `namespace` and `node` labels on conflicts when the Prometheus instance permits it. Enabling it on an existing scrape can change stored series labels.
 
 ## Verify
 
@@ -42,10 +45,10 @@ kubectl rollout status -n monitoring daemonset/local-pvc-exporter --timeout=2m
 kubectl get pods -n monitoring -l app.kubernetes.io/name=local-pvc-exporter
 ```
 
-Port-forward the Service:
+Port-forward the named Service port to local port 8080. This works with a custom Service or container port.
 
 ```bash
-kubectl port-forward -n monitoring svc/local-pvc-exporter 8080:8080
+kubectl port-forward -n monitoring svc/local-pvc-exporter 8080:http-metrics
 ```
 
 In a second terminal, check readiness and the latest collection:
@@ -62,7 +65,7 @@ If initialization or collection fails, inspect the exporter logs:
 kubectl logs -n monitoring -l app.kubernetes.io/name=local-pvc-exporter --tail=20
 ```
 
-Readiness requires a completed cycle with successful discovery. Once ready, a Pod stays ready if discovery or measurement later fails. Check `local_pvc_scrape_success` for the latest cycle and `local_pvc_discovery_success` to see whether discovery succeeded. If the Service has no ready endpoints, port-forward the exporter Pod directly, including when its readiness probe fails.
+Readiness requires a completed cycle with successful discovery. Once ready, a Pod stays ready if discovery or measurement later fails. Check `local_pvc_scrape_success` for the latest cycle and `local_pvc_discovery_success` to see whether discovery succeeded. If the Service has no ready endpoints, port-forward the exporter Pod directly, including when its readiness probe fails. For a Pod, use the numeric container port from `listenAddress`. For example, with `listenAddress: ":9090"` run `kubectl -n monitoring port-forward pod/<exporter-pod> 8080:9090`.
 
 For a missing or stale PVC metric, port-forward the Pod on the storage node and check the metric's `node` label. Check `local_pvc_volume_scrape_success` and `local_pvc_volume_last_success_timestamp_seconds` for the PVC. A timestamp of zero indicates that its current identity and metadata have no successful measurement. Recent samples can survive an error and expire at `maxStaleAge` (default `30m`).
 
@@ -111,6 +114,28 @@ helm upgrade local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-export
   --reuse-values \
   --set unit=gib \
   --set scrapeInterval=2m
+```
+
+### Monitor selected namespaces and StorageClasses
+
+Add either include list, or both, to your Helm values. With both lists, a PVC must match one namespace and one StorageClass. Empty lists allow every value in that category.
+
+```yaml
+discovery:
+  includeNamespaces: [database, applications]
+  includeStorageClasses: [local-path]
+```
+
+Apply your values with `helm upgrade --reuse-values -f storage-values.yaml` alongside the release, chart, version, and namespace options from the examples above. If you also use an exclusion list, a matching exclusion wins. Check `local_pvc_scrape_volumes` after the DaemonSet rollout.
+
+### Change the exporter HTTP port
+
+Set `listenAddress` for the exporter container and `service.port` for the Service. The probes and Service route to the named container port automatically.
+
+```yaml
+listenAddress: ":9090"
+service:
+  port: 8080
 ```
 
 ### Restrict the k3s host mount
