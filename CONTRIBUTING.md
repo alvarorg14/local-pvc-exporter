@@ -56,7 +56,7 @@ Add unit tests alongside the Go code they exercise. Use a fresh Prometheus regis
 
 `make test-integration` requires Go as specified in `go.mod`, Bash 4 or later, a running Docker Engine with BuildKit, Kind, kubectl, and Helm. Use the [CI tool pins](.github/scripts/install-tools.sh) to match the Kind, kubectl, and Helm versions used in Actions. The first run downloads public images and Go modules. The Docker host must support the image pinned in the [Kind config](tests/integration/kind-config.yaml).
 
-The runner at `tests/integration/run.sh` creates a two-node cluster from `tests/integration/kind-config.yaml`, builds the working tree's Docker image, and deploys it through the Helm chart. It uses a temporary kubeconfig and removes the cluster and locally tagged exporter image when it exits. The Go test applies the explicitly bound static volumes and writer pods in `tests/integration/fixtures/volumes.yaml`, then polls each node's exporter after data writes, Helm upgrades, and claim deletion. It checks filtering and recovery after clearing filters, and uses the configured container port for direct Pod requests. It also moves a test-owned volume directory out of the way and back to verify cached samples, health metrics, and recovery. For new lifecycle assertions, check the owning node, compare reported usage against the workload's allocated blocks, and use bounded polling with a scrape timestamp newer than the previous observation.
+The runner at `tests/integration/run.sh` creates a two-node cluster from `tests/integration/kind-config.yaml`, builds the working tree's Docker image, and deploys it through the Helm chart. It uses a temporary kubeconfig and removes the cluster and locally tagged exporter image when it exits. The Go test applies the explicitly bound static volumes and writer pods in `tests/integration/fixtures/volumes.yaml`, then polls each node's exporter after data writes, Helm upgrades, and claim deletion. It checks filtering and recovery after clearing filters, and uses the configured container port for direct Pod requests. It moves a test-owned directory, suspends the test release’s discovery permissions, and checks retention, expiration and recovery. The suite also replaces a worker exporter Pod during a discovery outage and rebinds a PV and PVC using the same names with new UIDs. For new lifecycle assertions, check the owning node, compare reported usage against the workload's allocated blocks, and use bounded polling with a scrape timestamp newer than the previous observation.
 
 If the run fails, open the diagnostic directory printed in the terminal. Set `INTEGRATION_ARTIFACTS_DIR` to choose where it saves the files. In CI, download the `kubernetes-integration-logs` artifact. Start with `events.txt` and `describe.txt` for scheduling, image, or mount failures. Read `exporter.log` and `exporter-previous.log` for discovery, walk, or container startup failures. The Go failure output includes the pod and last failed metric observation. If the cluster failed during startup, check `kind-export.log` and the exported Kind node logs.
 
@@ -83,6 +83,37 @@ The coverage milestone measured these results with Go 1.27.5 and the race detect
 | `internal/discovery` | 21.8% | 98.9% |
 | `internal/diskusage` | 75.0% | 87.5% |
 | Repository total | 20.1% | 78.9% |
+
+## Performance benchmarks
+
+Run `make bench` on Linux with the Go toolchain from `go.mod`. It runs three one-second trials per case. Set `BENCH_COUNT` or `BENCH_TIME` to change the repeats or timing. Use `go test ./internal/diskusage -run '^$' -bench 'BenchmarkMeasure/100000$' -benchmem` to isolate the largest real-directory workload. Fixtures live under Go's temporary directory. Set `TMPDIR` to measure a particular test filesystem.
+
+- Discovery processes 100, 1,000, and 10,000 prebuilt PV/PVC pairs, 40% eligible. Each discovery checks two lists and one Node lookup. The fake Kubernetes client exercises local processing and excludes network, authentication, and API server latency.
+- Directory measurement walks 1,000, 10,000, and 100,000 entries split across subdirectories, with ordinary files, sparse files, hard links and symlinks. Fixture construction is outside the timer. The canceled case measures the already-canceled entry point. The diskusage and collector unit suites cover deadline and in-flight cancellation.
+- Collector benchmarks run 10, 100, and 1,000 volumes with 1, 4, and 8 workers. Injected measurements isolate aggregation and snapshot publication overhead. The worker timings do not predict disk throughput.
+- Registry gathering covers shared and distributed filesystems, retained samples and mixed expiration. `text-bytes` is the uncompressed HTTP body measured once per workload. A fully populated snapshot emits `8 + 13 × PVCs + 12 × filesystems` exporter samples. Expiration and unavailable inode counters decrease that number.
+
+Record the Go version, kernel, CPU, available memory, filesystem, worker count and workload. Use repeated trials and compare like-for-like setups. `B/op` and `allocs/op` show allocation work. Deployment RSS and CPU are separate measurements. The [validation report](docs/validation/roadmap-readiness.md) records an example baseline.
+
+## Release-readiness smoke tests
+
+Use the same tool versions as the Kind suite. These runs create disposable clusters with a private kubeconfig and pull a published OCI chart and its default image. They require Docker with Kind, public registry access, Bash, Go, kubectl and Helm. Use an exact stable or development version whose chart includes the health and filesystem metrics.
+
+```bash
+candidate=0.0.0-dev.gc43be2b1683d
+bash tests/integration/run.sh --published "$candidate"
+bash tests/integration/run.sh --published "$candidate" 0.3.3
+```
+
+The first invocation installs the package, checks the image identity, probes and metrics, and renders optional monitoring resources. The second also installs the specified previous stable chart, checks its storage metrics, upgrades with `--reuse-values`, and rolls back. The migration compares legacy labels, MiB values, directory inode counts and PVC payload checksums. It renders a ServiceMonitor without requiring Operator CRDs. Follow the [artifact verification procedure](MAINTENANCE.md#verify-published-artifacts) to compare registry digests with the release bundle.
+
+For live Prometheus verification, add Python 3 and the Linux `prometheus` and `promtool` binaries from the same upstream release as the [promtool pin](.github/scripts/install-tools.sh). Put both binaries on PATH after checking the upstream archive checksum.
+
+```bash
+bash tests/integration/run.sh --monitoring "$candidate"
+```
+
+The smoke test starts a temporary loopback-only Prometheus without notification receivers. It evaluates packaged dashboard queries and rendered rules against both exporter pods, covering MiB conversion, label conflicts, shared filesystems, retained and expired samples, alerts and recovery. It also samples the worker's exporter RSS and CPU, collection and walk durations, and the proxied metrics response with two 10,000-file volumes. Short cgroup samples can miss a transient peak. For Grafana UI verification, use the [dashboard import instructions](docs/monitoring.md#import-the-grafana-dashboards-manually), point the datasource at a temporary Prometheus scraping the test cluster, and inspect filters, units, tables and health while the test fixtures are available.
 
 ## Pull requests
 

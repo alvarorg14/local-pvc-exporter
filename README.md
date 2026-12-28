@@ -44,7 +44,7 @@
 - [Quick Start (Helm)](#-quick-start-helm)
 - [Configuration](#%EF%B8%8F-configuration)
 - [How It Works](#-how-it-works)
-- [Dashboard](#-dashboard)
+- [Grafana dashboards and Prometheus alerts](#grafana-dashboards-and-prometheus-alerts)
 - [Local Development](#-local-development)
 - [Troubleshooting](#-troubleshooting)
 - [Example PromQL](#-example-promql)
@@ -157,6 +157,12 @@ Global health metrics have no PVC labels. Before initialization the interval ref
 | `local_pvc_volume_filesystem_last_success_timestamp_seconds` | Unix timestamp of the PVC's last valid filesystem probe, or zero when none exists for its current identity |
 
 Discovery failures preserve the last known volume set, count, and per-volume health. After successful discovery, the new snapshot contains only currently eligible volumes.
+
+### Resource sizing
+
+The chart requests 50m CPU and 128 MiB memory and limits memory to 128 MiB. Directory walks keep a set of visited inodes. Memory use depends on the number of filesystem objects and simultaneous walks, and very large volumes can exceed the default limit. If observed RSS approaches the limit or Pods are OOM-killed, lower `duConcurrency` or raise the memory request and limit based on a representative run. Use discovery filters to restrict the monitored set when appropriate.
+
+Compare `scrape_duration_seconds` with `scrape_interval_seconds` and inspect per-volume walk durations and errors. Increase the collection interval when scans load the node, or raise `duTimeout` if healthy walks regularly exceed it. Choose `maxStaleAge` to accommodate the collection cadence and the outage window you want to tolerate, and align alert freshness thresholds with that window. [Benchmark workloads and measured results](docs/validation/roadmap-readiness.md#performance)
 
 ## 🚀 Quick Start (Helm)
 
