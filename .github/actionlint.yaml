@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/auto-release.yml:
+    # actionlint v1.7.12 predates GitHub Actions' concurrency queue option.
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\.'

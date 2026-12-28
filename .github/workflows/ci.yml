@@ -1,6 +1,14 @@
 name: CI
 
 on:
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
   push:
     branches:
       - main
@@ -15,7 +23,7 @@ env:
   GOTOOLCHAIN: local
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ inputs.commit && github.run_id || github.workflow }}-ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -25,6 +33,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
 
       - name: Set up Go
@@ -64,6 +73,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
 
       - name: Set up Go
@@ -95,6 +105,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
 
       - name: Set up Go
@@ -117,6 +128,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
 
       - name: Install Helm
@@ -139,6 +151,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
           fetch-depth: 0
 
@@ -160,10 +173,25 @@ jobs:
         run: goreleaser check
 
       - name: Build GoReleaser snapshot
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
         run: goreleaser release --snapshot --clean
 
       - name: Export snapshot images and generate image SBOMs
-        run: bash .github/scripts/image-sboms.sh snapshot dist/image-sboms "$RUNNER_TEMP/snapshot-images"
+        run: bash .github/scripts/image-sboms.sh dist/image-sboms "$RUNNER_TEMP/snapshot-images"
+
+      - name: Upload release archives and binary SBOMs
+        if: inputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-build
+          path: |
+            dist/*.tar.gz
+            dist/*.spdx.json
+            dist/checksums.txt
+            dist/metadata.json
+          if-no-files-found: error
+          overwrite: true
 
       - name: Upload snapshot SBOMs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -174,6 +202,7 @@ jobs:
             dist/checksums.txt
             dist/image-sboms/
           if-no-files-found: error
+          overwrite: true
 
       - name: Upload snapshot images for Trivy
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -182,6 +211,7 @@ jobs:
           path: ${{ runner.temp }}/snapshot-images/*.tar
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
 
   container-scan:
     needs: goreleaser
@@ -201,6 +231,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
 
       - name: Download snapshot images
@@ -236,6 +267,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
 
       - name: Install actionlint and ShellCheck
@@ -246,4 +278,5 @@ jobs:
       - name: Validate GitHub Actions workflows and scripts
         run: |
           actionlint -color
-          shellcheck .github/scripts/*.sh
+          shellcheck .github/scripts/*.sh tests/release/*.sh
+          bash tests/release/plan.sh

@@ -2,46 +2,74 @@ name-template: '$RESOLVED_VERSION'
 tag-template: '$RESOLVED_VERSION'
 categories:
   - title: 'Breaking Changes 🔥'
-    label: 'breaking-change'
+    when:
+      label: breaking-change
   - title: 'New Features 🎉'
-    labels:
-      - 'feature'
+    when:
+      label: feature
   - title: 'Improvements 🔝'
-    labels:
-      - 'enhancement'
+    when:
+      label: enhancement
   - title: 'Bug Fixes 🐛'
-    labels:
-      - 'bug'
+    when:
+      label: bug
   - title: 'Updated Dependencies 🔒'
-    label: 'dependencies'
+    when:
+      label: dependencies
   - title: 'Documentation 📚'
-    label: 'documentation'
+    when:
+      label: documentation
   - title: 'Deprecations 🧹'
-    label: 'deprecations'
+    when:
+      label: deprecations
   - title: 'CI 🤖'
-    label: 'ci'
+    when:
+      label: ci
   - title: 'Other Changes 🛠️'
+  # Keep the version path filters in step with release-plan.sh.
+  - type: version-resolver
+    semver-increment: major
+    when:
+      label: breaking-change
+      paths: &release-paths
+        # Release Drafter uses gitignore-style globs. Match Go files whose
+        # base name does not end in _test.
+        - 'cmd/**/*[!t].go'
+        - 'cmd/**/*[!s]t.go'
+        - 'cmd/**/*[!e]st.go'
+        - 'cmd/**/*[!t]est.go'
+        - 'cmd/**/*[!_]test.go'
+        - 'cmd/**/test.go'
+        - 'cmd/**/est.go'
+        - 'cmd/**/st.go'
+        - 'cmd/**/t.go'
+        - 'internal/**/*[!t].go'
+        - 'internal/**/*[!s]t.go'
+        - 'internal/**/*[!e]st.go'
+        - 'internal/**/*[!t]est.go'
+        - 'internal/**/*[!_]test.go'
+        - 'internal/**/test.go'
+        - 'internal/**/est.go'
+        - 'internal/**/st.go'
+        - 'internal/**/t.go'
+        - /go.mod
+        - /go.sum
+        - /Dockerfile
+        - /Dockerfile.goreleaser
+        - /.goreleaser.yaml
+        - charts/local-pvc-exporter/Chart.yaml
+        - charts/local-pvc-exporter/values.yaml
+        - charts/local-pvc-exporter/values.schema.json
+        - charts/local-pvc-exporter/templates/**
+        - charts/local-pvc-exporter/charts/**
+        - charts/local-pvc-exporter/Chart.lock
+        - charts/local-pvc-exporter/.helmignore
+  - type: version-resolver
+    semver-increment: minor
+    when:
+      labels: [feature, enhancement, deprecations]
+      paths: *release-paths
 change-template: '- $TITLE (#$NUMBER)'
 change-title-escapes: '\<*_&'
-version-resolver:
-  major:
-    labels:
-      - 'breaking-change'
-  minor:
-    labels:
-      - 'feature'
-      - 'enhancement'
-      - 'deprecations'
-  patch:
-    labels:
-      - 'bug'
-      - 'dependencies'
-      - 'documentation'
-      - 'ci'
-  default: patch
-replacers:
-  - search: '/(\w+)-(\d+)/g'
-    replace: '[$1-$2](https://searchbroker.atlassian.net/browse/$1-$2)'
-
 template: |
   $CHANGES

@@ -1,45 +1,71 @@
-name: Release Drafter
+name: Draft Release Notes
 
 on:
-  push:
-    branches:
-      - main
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      base:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+    outputs:
+      tag:
+        value: ${{ jobs.draft.outputs.tag }}
+      prerelease:
+        value: ${{ jobs.draft.outputs.prerelease }}
+      notes_artifact:
+        value: ${{ jobs.draft.outputs.notes_artifact }}
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  pull-requests: read
 
 jobs:
-  update_release_draft:
-    name: Update Stable Release Draft
+  draft:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      notes_artifact: release-notes-${{ github.run_attempt }}
     steps:
-      - uses: release-drafter/release-drafter@978bb0b30c5ee8cdd332ced253758157150d43f0 # v7.10.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          config-name: release-drafter-template.yml
-          prerelease: false
-          include-pre-releases: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+          persist-credentials: false
 
-  update_prerelease_draft:
-    name: Update Prerelease Draft
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: read
-    steps:
-      - uses: release-drafter/release-drafter@978bb0b30c5ee8cdd332ced253758157150d43f0 # v7.10.0
+      - name: Resolve version and notes for the selected commit
+        id: draft
+        uses: release-drafter/release-drafter@978bb0b30c5ee8cdd332ced253758157150d43f0 # v7.10.0
         with:
-          config-name: release-drafter-template.yml
-          prerelease: true
-          prerelease-identifier: rc
-          include-pre-releases: true
+          config-name: file:.github/release-drafter-template.yml
+          commitish: ${{ inputs.commit }}
+          from: ${{ inputs.base }}
+          version: ${{ inputs.version }}
+          include-pre-releases: false
+          prerelease: false
+          dry-run: true
+
+      - name: Check version availability
+        id: version
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.draft.outputs.tag_name }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+        run: bash .github/scripts/release-plan.sh check "$RELEASE_TAG" "$RELEASE_COMMIT"
+
+      - name: Save proposed release notes
+        if: steps.version.outputs.tag != ''
+        env:
+          RELEASE_NOTES: ${{ steps.draft.outputs.body }}
+        run: printf '%s\n' "$RELEASE_NOTES" > "$RUNNER_TEMP/release-notes.md"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.version.outputs.tag != ''
+        with:
+          name: release-notes-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
