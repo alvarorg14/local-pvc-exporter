@@ -44,7 +44,7 @@ func TestScrapeVolumeMetrics(t *testing.T) {
 			result := diskusage.Result{UsedBytes: 1536, InodesUsed: 3, InodesTotal: 100, InodesFree: 90}
 			discoveryCalls := 0
 			registry := prometheus.NewRegistry()
-			c := newCollector(cfg, registry,
+			c := newLegacyTestCollector(cfg, registry,
 				func(context.Context) ([]discovery.Volume, error) {
 					discoveryCalls++
 					return []discovery.Volume{volume}, nil
@@ -64,8 +64,8 @@ func TestScrapeVolumeMetrics(t *testing.T) {
 				t.Errorf("discovery calls = %d, want 1", discoveryCalls)
 			}
 			metrics := gatherMetrics(t, registry)
-			if len(metrics) != 18 {
-				t.Errorf("got %d metric families, want 18", len(metrics))
+			if len(metrics) != 33 {
+				t.Errorf("got %d metric families, want 33", len(metrics))
 			}
 			assertVolumeGauges(t, metrics, tt.prefix, tt.suffix, testLabels("data"), tt.wantBytes, tt.wantRatio, result)
 			assertScrapeMetrics(t, metrics, tt.prefix, 0)
@@ -85,6 +85,22 @@ func TestScrapeVolumeMetrics(t *testing.T) {
 				t.Errorf("last volume success %v is outside the scrape window", volumeSuccess)
 			}
 			assertMetrics(t, metrics, tt.prefix, testLabels("data"), map[string]float64{"volume_scrape_success": 1})
+			filesystemTime := metricValue(t, metrics, tt.prefix+"_volume_filesystem_last_success_timestamp_seconds", testLabels("data"))
+			if filesystemTime < float64(before.Unix()) || filesystemTime > volumeSuccess {
+				t.Errorf("filesystem observation timestamp %v is outside the measurement window", filesystemTime)
+			}
+			assertMetrics(t, metrics, tt.prefix, testLabels("data"), map[string]float64{"volume_filesystem_scrape_success": 1})
+			assertMetrics(t, metrics, tt.prefix, mappingLabels("data", "test-filesystem"), map[string]float64{"volume_filesystem_info": 1})
+			assertMetrics(t, metrics, tt.prefix, filesystemMetricLabels("node-1", "test-filesystem"), map[string]float64{
+				"filesystem_capacity_" + tt.suffix:  cfg.ConvertBytes(4096),
+				"filesystem_used_" + tt.suffix:      cfg.ConvertBytes(3072),
+				"filesystem_free_" + tt.suffix:      cfg.ConvertBytes(1024),
+				"filesystem_available_" + tt.suffix: cfg.ConvertBytes(512),
+				"filesystem_used_ratio":             0.75, "filesystem_available_ratio": 0.125,
+				"filesystem_inodes_total": 100, "filesystem_inodes_used": 10,
+				"filesystem_inodes_free": 90, "filesystem_inodes_used_ratio": 0.1,
+				"filesystem_scrape_success": 1, "filesystem_last_success_timestamp_seconds": filesystemTime,
+			})
 		})
 	}
 }
@@ -98,7 +114,7 @@ func TestScrapeUpdatesAndRemovesVolumeMetrics(t *testing.T) {
 		"/delete": {UsedBytes: 512, InodesUsed: 1, InodesTotal: 100, InodesFree: 90},
 		"/fails":  {UsedBytes: 2048, InodesUsed: 4, InodesTotal: 100, InodesFree: 90},
 	}
-	c := newCollector(cfg, registry,
+	c := newLegacyTestCollector(cfg, registry,
 		func(context.Context) ([]discovery.Volume, error) { return volumes, nil },
 		func(_ context.Context, path string) (diskusage.Result, error) {
 			if result, ok := results[path]; ok {
@@ -157,7 +173,7 @@ func TestScrapeDiscoveryFailurePreservesPreviousMetrics(t *testing.T) {
 	discoveryErr := apiError
 	var measurements atomic.Int32
 	result := diskusage.Result{UsedBytes: 1024, InodesUsed: 2, InodesTotal: 100, InodesFree: 90}
-	c := newCollector(cfg, registry,
+	c := newLegacyTestCollector(cfg, registry,
 		func(context.Context) ([]discovery.Volume, error) {
 			return []discovery.Volume{testVolume("data")}, discoveryErr
 		},
@@ -206,7 +222,7 @@ func TestScrapeLimitsConcurrentMeasurements(t *testing.T) {
 	release := make(chan struct{})
 	var running, peak atomic.Int32
 	registry := prometheus.NewRegistry()
-	c := newCollector(cfg, registry,
+	c := newLegacyTestCollector(cfg, registry,
 		func(context.Context) ([]discovery.Volume, error) {
 			return []discovery.Volume{testVolume("a"), testVolume("b"), testVolume("c")}, nil
 		},
@@ -281,7 +297,7 @@ func TestScrapeMeasurementTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	metrics := gatherMetrics(t, registry)
-	if len(metrics) != 11 {
+	if len(metrics) != 13 {
 		t.Errorf("timed-out volume should expose only health metrics: %v", metrics)
 	}
 	assertMetrics(t, metrics, "local_pvc", testLabels("data"), map[string]float64{
@@ -295,7 +311,7 @@ func TestRunCancelsInFlightMeasurement(t *testing.T) {
 	defer cancel()
 	started := make(chan struct{})
 	registry := prometheus.NewRegistry()
-	c := newCollector(testConfig(), registry,
+	c := newLegacyTestCollector(testConfig(), registry,
 		func(context.Context) ([]discovery.Volume, error) {
 			return []discovery.Volume{testVolume("data")}, nil
 		},
@@ -333,6 +349,26 @@ func testConfig() *config.Config {
 		MetricPrefix: "local_pvc", Unit: config.UnitBytes, DUConcurrency: 4, ScrapeInterval: time.Hour,
 		DUTimeout: 10 * time.Minute, DiscoveryTimeout: time.Minute, MaxStaleAge: 30 * time.Minute,
 	}
+}
+
+// Adapt directory-only fixtures for the existing collector tests. Tests that
+// exercise distinct outcomes inject a full measurement directly.
+func newLegacyTestCollector(cfg *config.Config, reg prometheus.Registerer,
+	discover func(context.Context) ([]discovery.Volume, error),
+	measure func(context.Context, string) (diskusage.Result, error),
+) *Collector {
+	return newCollector(cfg, reg, discover, func(ctx context.Context, path string) diskusage.Measurement {
+		probedAt := time.Now()
+		result, err := measure(ctx, path)
+		measurement := diskusage.Measurement{Directory: result, DirectoryErr: err, FilesystemErr: err}
+		if err == nil {
+			measurement.Filesystem = diskusage.Filesystem{
+				ID: "test-filesystem", ObservedAt: probedAt, CapacityBytes: 4096,
+				FreeBytes: 1024, AvailableBytes: 512, InodesTotal: 100, InodesFree: 90,
+			}
+		}
+		return measurement
+	})
 }
 
 func testVolume(name string) discovery.Volume {

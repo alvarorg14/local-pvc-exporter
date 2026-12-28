@@ -31,6 +31,14 @@ var (
 		"capacity_bytes", "used_bytes", "available_bytes", "used_ratio",
 		"inodes_used", "inodes", "inodes_free",
 	}
+	volumeFilesystemMetrics = []string{
+		"volume_filesystem_info", "volume_filesystem_scrape_success", "volume_filesystem_last_success_timestamp_seconds",
+	}
+	filesystemMetrics = []string{
+		"filesystem_capacity_bytes", "filesystem_used_bytes", "filesystem_free_bytes", "filesystem_available_bytes",
+		"filesystem_used_ratio", "filesystem_available_ratio", "filesystem_inodes_total", "filesystem_inodes_used",
+		"filesystem_inodes_free", "filesystem_inodes_used_ratio", "filesystem_scrape_success", "filesystem_last_success_timestamp_seconds",
+	}
 )
 
 func TestPVCLifecycle(t *testing.T) {
@@ -57,6 +65,7 @@ func TestPVCLifecycle(t *testing.T) {
 	kubectl(t, "", "wait", "--for=condition=Ready", "pod/writer-hostpath", "pod/writer-local", "--timeout=90s")
 
 	legacy := emptyVolumeExpectation(t, workerNode, "legacy", "hostpath")
+	legacy.filesystemGroup = "tmpfs"
 	controlLocal := []volumeUsage{emptyVolumeExpectation(t, controlNode, "local-control", "local")}
 
 	t.Log("Checking affinity and legacy discovery on both nodes with initial data")
@@ -86,8 +95,13 @@ func TestPVCLifecycle(t *testing.T) {
 	workerScrape = awaitMetrics(t, worker, workerScrape, volumeExpectations(workerNode, grown), 0)
 	workerScrape, workerErrors := verifyMeasurementRecovery(t, worker, workerNode, workerScrape, volumeExpectations(workerNode, grown))
 
-	t.Log("Deleting PVCs and waiting for their storage and health metrics to disappear")
-	kubectl(t, "", "delete", "pvc/hostpath", "pvc/local", "pvc/local-control", "pvc/legacy", "--timeout=90s")
+	t.Log("Deleting one PVC and verifying the shared filesystem stays available through the other PVC")
+	kubectl(t, "", "delete", "pvc/hostpath", "--timeout=90s")
+	local := expectedVolume(workerNode, "local", "local", grown["local"], 2)
+	workerScrape = awaitMetrics(t, worker, workerScrape, []volumeUsage{local}, workerErrors)
+
+	t.Log("Deleting the remaining PVCs and waiting for storage, mappings and filesystem health to disappear")
+	kubectl(t, "", "delete", "pvc/local", "pvc/local-control", "pvc/legacy", "--timeout=90s")
 	kubectl(t, "", "wait", "--for=jsonpath={.status.phase}=Released", "pv/integration-hostpath", "pv/integration-local", "pv/integration-local-control", "pv/integration-legacy", "--timeout=90s")
 	// The PVs use Retain, so their paths and stored data still exist.
 	awaitMetrics(t, worker, workerScrape, nil, workerErrors)
@@ -131,9 +145,10 @@ func writeVolumes(t *testing.T, mib int) map[string]int64 {
 }
 
 type volumeUsage struct {
-	labels    map[string]string
-	usedBytes int64
-	inodes    int64
+	labels          map[string]string
+	usedBytes       int64
+	inodes          int64
+	filesystemGroup string // Empty for the Kind node's shared backing filesystem.
 }
 
 func volumeExpectations(node string, usage map[string]int64) []volumeUsage {
@@ -245,6 +260,12 @@ func verifyMeasurementRecovery(t *testing.T, pod, node string, previous float64,
 	}
 	baselineAttempt := get(baseline, "last_scrape_attempt_timestamp_seconds", nil)
 	baselineSuccess := get(baseline, "volume_last_success_timestamp_seconds", labels)
+	baselineFilesystem := get(baseline, "volume_filesystem_last_success_timestamp_seconds", labels)
+	filesystemID, err := mappedFilesystem(baseline, labels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsLabels := map[string]string{"node": node, "filesystem_id": filesystemID}
 
 	rename := func(ctx context.Context, from, to string) error {
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -284,8 +305,24 @@ func verifyMeasurementRecovery(t *testing.T, pod, node string, previous float64,
 		}); err != nil {
 			return err
 		}
-		if err := checkMetricValues(metrics, labels, map[string]float64{"volume_scrape_success": 0}); err != nil {
+		if err := checkMetricValues(metrics, labels, map[string]float64{
+			"volume_scrape_success": 0, "volume_filesystem_scrape_success": 0,
+		}); err != nil {
 			return err
+		}
+		id, err := mappedFilesystem(metrics, labels)
+		if err != nil || id != filesystemID {
+			return fmt.Errorf("cached mapping has filesystem %q, want %q: %v", id, filesystemID, err)
+		}
+		if err := checkMetricValues(metrics, fsLabels, map[string]float64{"filesystem_scrape_success": 1}); err != nil {
+			return err
+		}
+		if _, err := metricValue(metrics, "filesystem_capacity_bytes", fsLabels); err != nil {
+			return err
+		}
+		observation, err := metricValue(metrics, "volume_filesystem_last_success_timestamp_seconds", labels)
+		if err != nil || observation < baselineFilesystem {
+			return fmt.Errorf("cached filesystem observation %.0f precedes baseline %.0f: %v", observation, baselineFilesystem, err)
 		}
 		for _, volume := range volumes {
 			if err := checkVolumeMetrics(metrics, volume); err != nil {
@@ -304,7 +341,10 @@ func verifyMeasurementRecovery(t *testing.T, pod, node string, previous float64,
 	failedAttempt := get(failed, "last_scrape_attempt_timestamp_seconds", nil)
 	failedCount := get(failed, "scrape_errors_total", nil)
 	cachedSuccess := get(failed, "volume_last_success_timestamp_seconds", labels)
-	cachedValues := map[string]float64{"volume_last_success_timestamp_seconds": cachedSuccess}
+	cachedValues := map[string]float64{
+		"volume_last_success_timestamp_seconds":            cachedSuccess,
+		"volume_filesystem_last_success_timestamp_seconds": get(failed, "volume_filesystem_last_success_timestamp_seconds", labels),
+	}
 	for _, suffix := range volumeMetrics {
 		cachedValues[suffix] = get(failed, suffix, labels)
 	}
@@ -416,7 +456,88 @@ func checkMetrics(metrics map[string][]sample, previous float64, volumes []volum
 			return 0, fmt.Errorf("volume %v: invalid success timestamp %.0f: %v", volume.labels, success, err)
 		}
 	}
-	return timestamp, nil
+	return timestamp, checkFilesystemMetrics(metrics, previous, timestamp, volumes)
+}
+
+func checkFilesystemMetrics(metrics map[string][]sample, previous, timestamp float64, volumes []volumeUsage) error {
+	for _, suffix := range volumeFilesystemMetrics {
+		if got := len(metrics["local_pvc_"+suffix]); got != len(volumes) {
+			return fmt.Errorf("%s has %d samples, want %d", suffix, got, len(volumes))
+		}
+	}
+	type filesystemKey struct{ node, id string }
+	type groupKey struct{ node, name string }
+	groups := make(map[groupKey]string)
+	newest := make(map[filesystemKey]float64)
+	for _, volume := range volumes {
+		id, err := mappedFilesystem(metrics, volume.labels)
+		if err != nil {
+			return err
+		}
+		if err := checkMetricValues(metrics, volume.labels, map[string]float64{"volume_filesystem_scrape_success": 1}); err != nil {
+			return err
+		}
+		observed, err := metricValue(metrics, "volume_filesystem_last_success_timestamp_seconds", volume.labels)
+		if err != nil || observed <= previous || observed > timestamp {
+			return fmt.Errorf("volume %v: filesystem timestamp %.0f outside (%.0f, %.0f]: %v", volume.labels, observed, previous, timestamp, err)
+		}
+		node := volume.labels["node"]
+		group := groupKey{node, volume.filesystemGroup}
+		if sharedID, ok := groups[group]; ok && sharedID != id {
+			return fmt.Errorf("volumes in group %v have different filesystem IDs %q and %q", group, sharedID, id)
+		}
+		groups[group] = id
+		key := filesystemKey{node, id}
+		newest[key] = max(newest[key], observed)
+	}
+	if len(groups) != len(newest) {
+		return fmt.Errorf("distinct groups share a filesystem ID: %v", groups)
+	}
+	for _, suffix := range filesystemMetrics {
+		if got := len(metrics["local_pvc_"+suffix]); got != len(newest) {
+			return fmt.Errorf("%s has %d samples, want %d", suffix, got, len(newest))
+		}
+	}
+	for key, observed := range newest {
+		labels := map[string]string{"node": key.node, "filesystem_id": key.id}
+		counts := make(map[string]float64)
+		for _, suffix := range []string{
+			"filesystem_capacity_bytes", "filesystem_free_bytes", "filesystem_available_bytes",
+			"filesystem_inodes_total", "filesystem_inodes_free",
+		} {
+			var err error
+			counts[suffix], err = metricValue(metrics, suffix, labels)
+			if err != nil {
+				return err
+			}
+		}
+		capacity, free, available := counts["filesystem_capacity_bytes"], counts["filesystem_free_bytes"], counts["filesystem_available_bytes"]
+		inodes, freeInodes := counts["filesystem_inodes_total"], counts["filesystem_inodes_free"]
+		if !(capacity > 0 && capacity >= free && free >= available && available >= 0 && inodes > 0 && inodes >= freeInodes && freeInodes >= 0) {
+			return fmt.Errorf("invalid filesystem counters for %v: %v", labels, counts)
+		}
+		if err := checkMetricValues(metrics, labels, map[string]float64{
+			"filesystem_used_bytes": capacity - free, "filesystem_used_ratio": (capacity - free) / capacity,
+			"filesystem_available_ratio": available / capacity, "filesystem_inodes_used": inodes - freeInodes,
+			"filesystem_inodes_used_ratio": (inodes - freeInodes) / inodes,
+			"filesystem_scrape_success":    1, "filesystem_last_success_timestamp_seconds": observed,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mappedFilesystem(metrics map[string][]sample, volumeLabels map[string]string) (string, error) {
+	for _, sample := range metrics["local_pvc_volume_filesystem_info"] {
+		labels := maps.Clone(sample.labels)
+		id := labels["filesystem_id"]
+		delete(labels, "filesystem_id")
+		if id != "" && sample.value == 1 && maps.Equal(labels, volumeLabels) {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("missing filesystem mapping for %v", volumeLabels)
 }
 
 func checkVolumeMetrics(metrics map[string][]sample, volume volumeUsage) error {

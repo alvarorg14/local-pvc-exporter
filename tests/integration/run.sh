@@ -79,6 +79,8 @@ for node in "$INTEGRATION_WORKER" "$INTEGRATION_CONTROL_PLANE"; do
     docker exec "$node" mkdir -p /var/local/local-pvc-exporter-integration/{hostpath,local,local-control}
 done
 docker exec "$INTEGRATION_WORKER" mkdir -p /var/local/local-pvc-exporter-integration/legacy
+# Give the legacy PVC a distinct filesystem on the same worker as the shared pair.
+docker exec "$INTEGRATION_WORKER" mount -t tmpfs -o size=32m tmpfs /var/local/local-pvc-exporter-integration/legacy
 
 helm install "$release" charts/local-pvc-exporter --namespace "$namespace" --create-namespace \
     --set-string fullnameOverride="$release" \

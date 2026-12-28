@@ -40,7 +40,9 @@ The chart grants `list` on PVs and PVCs and `get` on Nodes. If you supply your o
 
 `discoveryTimeout` defaults to `1m` and covers the entire discovery phase, including Kubernetes requests. `duTimeout` applies to each measurement from the time a worker starts it.
 
-`maxStaleAge` defaults to `30m`. Recent successful storage samples can survive temporary failures, and are omitted once they reach this age. Increase it if long scrape intervals or large volumes can leave healthy samples older than the default. Use positive Go durations for both settings. An upgrade that reuses values from an earlier chart receives these defaults.
+`maxStaleAge` defaults to `30m` and applies independently to directory measurements, backing filesystem statistics, and PVC-to-filesystem mappings. Recent successful observations survive temporary failures until they reach this age. Increase it if long scrape intervals or large volumes can leave healthy samples older than the default. Use positive Go durations for these settings. An upgrade that reuses values from an earlier chart receives these defaults.
+
+Backing filesystem metrics and PVC mappings are collected by default. `metricPrefix` applies to all metric families, and `unit` also applies to the filesystem space gauges. See the [backing filesystem metric reference](../../README.md#backing-filesystem-metrics).
 
 The DaemonSet becomes ready after its first completed cycle with successful discovery, including cycles that discover zero volumes or have individual measurement failures. Check the [exporter health metrics](../../README.md#exporter-health) to monitor later cycles.
 

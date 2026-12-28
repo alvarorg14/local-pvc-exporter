@@ -66,6 +66,19 @@ Readiness requires a completed cycle with successful discovery. Once ready, a Po
 
 For a missing or stale PVC metric, port-forward the Pod on the storage node and check the metric's `node` label. Check `local_pvc_volume_scrape_success` and `local_pvc_volume_last_success_timestamp_seconds` for the PVC. A timestamp of zero indicates that its current identity and metadata have no successful measurement. Recent samples can survive an error and expire at `maxStaleAge` (default `30m`).
 
+### Verify the backing filesystem
+
+With the exporter Pod on the storage node port-forwarded, inspect filesystem capacity, available space, and PVC mappings:
+
+```bash
+curl --fail --silent --show-error http://localhost:8080/metrics |
+  grep -E '^local_pvc_(filesystem_(capacity_bytes|available_bytes|available_ratio)|volume_filesystem_info)\{'
+```
+
+Find the PVC by `namespace` and `persistentvolumeclaim` on `local_pvc_volume_filesystem_info`. Two PVCs share a filesystem when both their `node` and `filesystem_id` values match. Look up that pair on `local_pvc_filesystem_available_ratio` to see how much capacity is still available to applications.
+
+If a mapping is missing or stale, check `local_pvc_volume_filesystem_scrape_success` and `local_pvc_volume_filesystem_last_success_timestamp_seconds` for the PVC. A filesystem probe can succeed even when a directory walk fails. A zero filesystem timestamp means there is no valid observation for the current volume identity.
+
 ## Try Some PromQL
 
 Once Prometheus is scraping the exporter:
@@ -79,6 +92,12 @@ local_pvc_used_ratio > 0.8
 
 # Available space in bytes
 local_pvc_available_bytes{persistentvolumeclaim="my-data"}
+
+# Backing filesystems with less than 10% available to applications
+local_pvc_filesystem_available_ratio < 0.10
+
+# PVCs whose last backing filesystem observation failed
+local_pvc_volume_filesystem_scrape_success == 0
 ```
 
 ## Common Tweaks

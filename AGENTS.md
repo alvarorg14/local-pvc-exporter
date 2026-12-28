@@ -4,11 +4,12 @@ This document provides context and guidelines for AI coding assistants working o
 
 ## Project Overview
 
-**local-pvc-exporter** is a Prometheus exporter that exposes **per-PVC storage metrics** on Kubernetes clusters where `kubelet_volume_stats_*` metrics are missing or inaccurate.
+**local-pvc-exporter** is a Prometheus exporter that exposes per-PVC storage and backing filesystem metrics on Kubernetes clusters where `kubelet_volume_stats_*` metrics are missing or inaccurate.
 
 ### Key Purpose
 
 - Measure used capacity for `hostPath` and `local` PersistentVolumes via du-style directory walks
+- Report backing filesystem capacity and inodes once per node and filesystem, with a mapping for each observed PVC
 - Expose Prometheus metrics with standard Kubernetes labels (`persistentvolumeclaim`, `namespace`, `persistentvolume`, `storageclass`, `node`, `volume_type`)
 - Run as a DaemonSet on each node, discovering volumes bound to that node
 - Fill the gap for k3s, edge, and other deployments where kubelet volume stats are absent or filesystem-level only
@@ -27,10 +28,10 @@ This document provides context and guidelines for AI coding assistants working o
 | Package | Path | Responsibility |
 |---------|------|----------------|
 | `config` | `internal/config/` | Flags/env parsing, unit conversion (`bytes`, `kib`, `mib`, `gib`) |
-| `collector` | `internal/collector/` | Serialized scrape loop, bounded measurement workers, and immutable Prometheus snapshots |
+| `collector` | `internal/collector/` | Serialized scrape loop, bounded workers, independent directory and filesystem outcomes, and deduplicated immutable snapshots |
 | `discovery` | `internal/discovery/` | Verify PV/PVC bindings, evaluate Node affinity, and map volume paths |
 | `hostmount` | `internal/hostmount/` | Validate mount paths and open directories beneath the mounted root |
-| `diskusage` | `internal/diskusage/` | Du-style directory walk (inode dedup, single-filesystem boundary), statfs inodes |
+| `diskusage` | `internal/diskusage/` | Descriptor-based filesystem identity and capacity probe, then du-style walk with inode deduplication and a single-filesystem boundary |
 | `kube` | `internal/kube/` | Thin Kubernetes API client wrapper |
 
 ### Helm Chart
@@ -45,12 +46,16 @@ This document provides context and guidelines for AI coding assistants working o
 1. DaemonSet pod starts on node with NODE_NAME set
 2. Discoverer lists PVs/PVCs and validates their bidirectional binding and claim UID
 3. Filters directory-backed hostPath/local PVs by required affinity, looking up the current Node once per cycle as needed
-4. Maps PV paths relative to HOST_ROOT_MOUNT_PATH and measures beneath HOST_ROOT with a descriptor-relative walk
-5. Collector publishes a complete immutable snapshot after each completed cycle
-6. Prometheus reads storage and health from one snapshot and checks storage freshness at request time
+4. Opens each mapped volume beneath HOST_ROOT, probes with Fstatfs, and then walks relative to the open directory descriptor
+5. Collector deduplicates filesystem observations and publishes one immutable snapshot per completed cycle
+6. Prometheus checks storage and mapping freshness at request time using that snapshot
 ```
 
-Cache reuse requires both Kubernetes resource UIDs, node, resolved path, volume type, metric labels, and declared capacity to match. An interrupted cycle leaves the published snapshot intact. Failed discovery keeps the last known eligible volumes. A successful discovery removes ineligible volumes from the next snapshot. Storage expires independently of background collection, and the per-volume health gauges keep their last measurement status and timestamp.
+The filesystem identity combines the open directory's device major and minor numbers with the filesystem type and ID from `Fstatfs`. Filesystem series use `node` and `filesystem_id`. The collector keeps the newest complete observation among the current eligible volumes, breaking equal-time ties by PVC labels. The mapping gauge adds `filesystem_id` to the six existing PVC labels. Directory and filesystem health use the six PVC labels for their independent outcomes.
+
+Cache reuse requires both Kubernetes resource UIDs, node, resolved path, volume type, metric labels, and declared capacity to match. A known filesystem identity change invalidates both caches for the volume. An interrupted cycle leaves the published snapshot intact. Failed discovery keeps the last known eligible volumes. Successful discovery removes ineligible volumes and filesystems with no eligible association.
+
+The probe timestamp precedes the directory walk and survives a walk error or timeout. Directory measurements and filesystem observations expire independently at `maxStaleAge`. The mapping uses the specific PVC's probe time. Other PVCs can refresh the shared filesystem statistics. Health stays visible after metric expiration for the last known volumes and filesystems.
 
 ## Configuration
 
@@ -59,7 +64,7 @@ Cache reuse requires both Kubernetes resource UIDs, node, resolved path, volume 
 | `--metric-prefix` / `METRIC_PREFIX` | `local_pvc` | Prefix for all metrics |
 | `--scrape-interval` / `SCRAPE_INTERVAL` | `5m` | Interval between PVC scans |
 | `--discovery-timeout` / `DISCOVERY_TIMEOUT` | `1m` | Positive timeout for the discovery stage |
-| `--max-stale-age` / `MAX_STALE_AGE` | `30m` | Positive maximum age of exposed storage measurements |
+| `--max-stale-age` / `MAX_STALE_AGE` | `30m` | Positive maximum age of directory measurements, filesystem statistics, and mappings |
 | `--unit` / `UNIT` | `bytes` | Output unit: `bytes`, `kib`, `mib`, `gib` |
 | `--listen-address` / `LISTEN_ADDRESS` | `:8080` | HTTP listen address |
 | `--host-root` / `HOST_ROOT` | `/host` | Host filesystem mount inside pod |
@@ -80,6 +85,7 @@ Cache reuse requires both Kubernetes resource UIDs, node, resolved path, volume 
 | `internal/discovery/discovery.go` | PV/PVC discovery and node matching |
 | `internal/discovery/path.go` | Path resolution under host root |
 | `internal/diskusage/diskusage.go` | Directory walk and inode measurement |
+| `internal/diskusage/filesystem.go` | Filesystem identity and overflow-checked counter conversion |
 | `internal/config/config.go` | Flag/env parsing and validation |
 | `internal/kube/client.go` | Kubernetes client wrapper |
 | `charts/local-pvc-exporter/values.yaml` | Helm defaults |
@@ -115,11 +121,11 @@ make helm-lint # helm lint + helm template
 - Standard library `testing` only (no testify)
 - Table-driven tests where appropriate
 - Unit tests live beside source as `*_test.go` files. Run them with `make test` and generate a statement coverage profile with `make cover`.
-- `internal/collector` uses an isolated Prometheus registry per test and injected discovery and measurement functions. Use `ScrapeOnce` to test one collection cycle and assert on the registry, including the counter type. Use controlled time and explicit synchronization for expiration, concurrent gathers, and cancellation.
+- `internal/collector` uses an isolated Prometheus registry per test and injected discovery and measurement functions. Use `ScrapeOnce` and assert on the registry, including filesystem deduplication, labels, independent health, and the error counter type. Use controlled time and explicit synchronization for expiration, concurrent gathers, and cancellation.
 - `internal/discovery` uses a Kubernetes fake clientset and temporary host paths. Include bound PV/PVC pairs with matching claim UIDs, real Node labels, and cases where two nodes have the same volume path.
-- `internal/diskusage` tests real filesystem operations in temporary directories. Derive expected usage from allocated blocks and include each distinct inode once.
+- `internal/diskusage` tests real filesystem operations in temporary directories. Derive expected directory usage from allocated blocks and include each distinct inode once. Use synthetic statfs counters for allocation units, reserved blocks, overflow, and optional inode accounting.
 - `internal/config` parses test arguments with an isolated flag set and controls environment variables using `t.Setenv`.
-- `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions. The suite checks node placement and upgrades the chart to a restricted mount with strict hostPath discovery. It renames a test-owned volume directory to verify measurement failure, cache retention, and recovery.
+- `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions. The suite checks node placement, shared filesystem mappings and deduplication through growth and deletion, and a distinct test-owned tmpfs on the worker. It upgrades to a restricted mount with strict hostPath discovery and renames a test-owned volume directory to verify failure, cache retention, and recovery.
 - Run `make test-integration` with Go, Bash, Docker, Kind, kubectl, and Helm. Use the CI tool pins and the image in `tests/integration/kind-config.yaml`. On failure, review the exported logs, events, and resource descriptions before rerunning. See [CONTRIBUTING.md](CONTRIBUTING.md) for diagnostic paths.
 
 ## CI & Release

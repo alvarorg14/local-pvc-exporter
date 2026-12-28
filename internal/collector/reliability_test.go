@@ -24,7 +24,7 @@ func TestMeasurementRetentionAndRecovery(t *testing.T) {
 		vol := testVolume("data")
 		fail := true
 		var used int64
-		c := newCollector(cfg, reg, func(context.Context) ([]discovery.Volume, error) {
+		c := newLegacyTestCollector(cfg, reg, func(context.Context) ([]discovery.Volume, error) {
 			return []discovery.Volume{vol}, nil
 		}, func(context.Context, string) (diskusage.Result, error) {
 			time.Sleep(time.Second)
@@ -53,8 +53,8 @@ func TestMeasurementRetentionAndRecovery(t *testing.T) {
 			})
 			if usage != nil {
 				assertMetrics(t, metrics, "local_pvc", testLabels("data"), map[string]float64{"used_bytes": *usage})
-			} else if len(metrics) != 11 {
-				t.Errorf("got %d families, want only health metrics", len(metrics))
+			} else if len(metrics["local_pvc_used_bytes"]) != 0 {
+				t.Error("unavailable directory measurement emitted usage metrics")
 			}
 		}
 
@@ -96,7 +96,7 @@ func TestDiscoveryTimeoutAndRecovery(t *testing.T) {
 		reg := prometheus.NewRegistry()
 		timeout := true
 		measurements := 0
-		c := newCollector(cfg, reg, func(ctx context.Context) ([]discovery.Volume, error) {
+		c := newLegacyTestCollector(cfg, reg, func(ctx context.Context) ([]discovery.Volume, error) {
 			if timeout {
 				<-ctx.Done()
 				// Even a late return containing a partial list must be discarded.
@@ -143,7 +143,7 @@ func TestDiscoveryTimeoutAndRecovery(t *testing.T) {
 		}
 		time.Sleep(3 * time.Second)
 		expired := gatherMetrics(t, reg)
-		if len(expired) != 11 {
+		if len(expired) != 15 {
 			t.Errorf("expired storage metrics still exposed: %v", expired)
 		}
 		assertMetrics(t, expired, "local_pvc", testLabels("data"), map[string]float64{"volume_last_success_timestamp_seconds": lastSuccess})
@@ -178,7 +178,7 @@ func TestIncompatibleVolumeMetadata(t *testing.T) {
 				tt.before(&vol)
 			}
 			fail := false
-			c := newCollector(testConfig(), reg, func(context.Context) ([]discovery.Volume, error) {
+			c := newLegacyTestCollector(testConfig(), reg, func(context.Context) ([]discovery.Volume, error) {
 				return []discovery.Volume{vol}, nil
 			}, func(context.Context, string) (diskusage.Result, error) {
 				if fail {
@@ -202,7 +202,7 @@ func TestIncompatibleVolumeMetadata(t *testing.T) {
 			metrics := gatherMetrics(t, reg)
 			labels := testLabels("data")
 			labels["storageclass"], labels["node"], labels["volume_type"] = vol.StorageClass, vol.NodeName, string(vol.VolumeType)
-			if len(metrics) != 11 || len(metrics["local_pvc_volume_scrape_success"]) != 1 {
+			if len(metrics) != 13 || len(metrics["local_pvc_volume_scrape_success"]) != 1 {
 				t.Fatalf("old metrics were retained: %v", metrics)
 			}
 			assertMetrics(t, metrics, "local_pvc", labels, map[string]float64{
@@ -225,8 +225,12 @@ func TestGatherDuringPublication(t *testing.T) {
 			volumes[i].CapacityBytes = int64(generation * 100)
 		}
 		return volumes, nil
-	}, func(context.Context, string) (diskusage.Result, error) {
-		return diskusage.Result{UsedBytes: int64(generation), InodesUsed: int64(generation)}, nil
+	}, func(context.Context, string) diskusage.Measurement {
+		fs := observedFilesystem(fmt.Sprintf("fs-%d", generation), time.Now())
+		fs.CapacityBytes = int64(generation) * 4096
+		return diskusage.Measurement{
+			Directory: diskusage.Result{UsedBytes: int64(generation), InodesUsed: int64(generation)}, Filesystem: fs,
+		}
 	})
 	assertInitialMetrics(t, gatherMetrics(t, reg))
 	if err := c.ScrapeOnce(t.Context()); err != nil {
@@ -259,6 +263,7 @@ func TestGatherDuringPublication(t *testing.T) {
 		for _, suffix := range []string{
 			"used_bytes", "capacity_bytes", "available_bytes", "used_ratio", "inodes_used", "inodes",
 			"inodes_free", "volume_scrape_success", "volume_last_success_timestamp_seconds", "volume_scrape_duration_seconds",
+			"volume_filesystem_info", "volume_filesystem_scrape_success", "volume_filesystem_last_success_timestamp_seconds",
 		} {
 			if got := len(metrics["local_pvc_"+suffix]); got != count {
 				t.Fatalf("generation %.0f: %s has %d samples, want %d", generation, suffix, got, count)
@@ -269,7 +274,11 @@ func TestGatherDuringPublication(t *testing.T) {
 				"used_bytes": generation, "capacity_bytes": 100 * generation,
 				"available_bytes": 99 * generation, "inodes_used": generation, "volume_scrape_success": 1,
 			})
+			assertMetrics(t, metrics, "local_pvc", mappingLabels(name, fmt.Sprintf("fs-%.0f", generation)),
+				map[string]float64{"volume_filesystem_info": 1})
 		}
+		assertMetrics(t, metrics, "local_pvc", filesystemMetricLabels("node-1", fmt.Sprintf("fs-%.0f", generation)),
+			map[string]float64{"filesystem_capacity_bytes": 4096 * generation})
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -284,7 +293,7 @@ func TestGatherAndCancellationWhileWorkersBlocked(t *testing.T) {
 		volumes := []discovery.Volume{testVolume("a")}
 		block := false
 		var discoveries, measures, active atomic.Int32
-		c := newCollector(cfg, reg, func(context.Context) ([]discovery.Volume, error) {
+		c := newLegacyTestCollector(cfg, reg, func(context.Context) ([]discovery.Volume, error) {
 			discoveries.Add(1)
 			return volumes, nil
 		}, func(ctx context.Context, _ string) (diskusage.Result, error) {
@@ -323,7 +332,7 @@ func TestGatherAndCancellationWhileWorkersBlocked(t *testing.T) {
 		assertMetrics(t, before, "local_pvc", testLabels("a"), map[string]float64{"used_bytes": 512, "volume_scrape_success": 1})
 		time.Sleep(cfg.MaxStaleAge)
 		expired := gatherMetrics(t, reg)
-		if len(expired) != 11 {
+		if len(expired) != 15 {
 			t.Errorf("blocked collection exposed expired storage or a partial snapshot: %v", expired)
 		}
 		assertMetrics(t, expired, "local_pvc", testLabels("a"), map[string]float64{"volume_last_success_timestamp_seconds": lastSuccess})
@@ -352,7 +361,7 @@ func TestMeasurementDeadlineStartsAfterQueue(t *testing.T) {
 		cfg.DUTimeout = 3 * time.Second
 		reg := prometheus.NewRegistry()
 		start := time.Now()
-		c := newCollector(cfg, reg, func(context.Context) ([]discovery.Volume, error) {
+		c := newLegacyTestCollector(cfg, reg, func(context.Context) ([]discovery.Volume, error) {
 			return []discovery.Volume{testVolume("first"), testVolume("second"), testVolume("third")}, nil
 		}, func(ctx context.Context, path string) (diskusage.Result, error) {
 			deadline, ok := ctx.Deadline()
@@ -389,7 +398,7 @@ func TestScrapeOnceSerializesAndCancelsWaiters(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		var started atomic.Int32
-		c := newCollector(testConfig(), prometheus.NewRegistry(), func(context.Context) ([]discovery.Volume, error) {
+		c := newLegacyTestCollector(testConfig(), prometheus.NewRegistry(), func(context.Context) ([]discovery.Volume, error) {
 			if started.Add(1) == 1 {
 				<-release
 			}
@@ -432,7 +441,7 @@ func TestRunCoalescesTicksDuringCollection(t *testing.T) {
 		cfg.ScrapeInterval = time.Second
 		starts := make(chan time.Time, 3)
 		release := make(chan struct{})
-		c := newCollector(cfg, prometheus.NewRegistry(), func(ctx context.Context) ([]discovery.Volume, error) {
+		c := newLegacyTestCollector(cfg, prometheus.NewRegistry(), func(ctx context.Context) ([]discovery.Volume, error) {
 			starts <- time.Now()
 			select {
 			case <-release:
@@ -483,7 +492,7 @@ func TestDiscoveryFailureDoesNotReuseIncompleteIdentity(t *testing.T) {
 	vol := testVolume("data")
 	vol.PVUID = ""
 	var discoveryErr error
-	c := newCollector(testConfig(), reg, func(context.Context) ([]discovery.Volume, error) {
+	c := newLegacyTestCollector(testConfig(), reg, func(context.Context) ([]discovery.Volume, error) {
 		return []discovery.Volume{vol}, discoveryErr
 	}, func(context.Context, string) (diskusage.Result, error) {
 		return diskusage.Result{UsedBytes: 512}, nil
@@ -500,7 +509,7 @@ func TestDiscoveryFailureDoesNotReuseIncompleteIdentity(t *testing.T) {
 		t.Fatalf("ScrapeOnce() = %v, want %v", err, discoveryErr)
 	}
 	metrics := gatherMetrics(t, reg)
-	if len(metrics) != 11 {
+	if len(metrics) != 13 {
 		t.Errorf("discovery error retained storage from an incomplete identity: %v", metrics)
 	}
 	assertMetrics(t, metrics, "local_pvc", testLabels("data"), map[string]float64{

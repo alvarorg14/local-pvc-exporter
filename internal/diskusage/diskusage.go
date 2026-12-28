@@ -15,12 +15,24 @@ import (
 
 const blockSize = 512
 
-// Result holds the outcome of a disk usage walk.
+// Result holds the legacy PVC usage and inode counters.
 type Result struct {
 	UsedBytes   int64
 	InodesUsed  int64
 	InodesTotal int64
 	InodesFree  int64
+}
+
+// Measurement holds the independent outcomes of a filesystem probe and walk.
+type Measurement struct {
+	Directory     Result
+	DirectoryErr  error
+	Filesystem    Filesystem
+	FilesystemErr error
+}
+
+func failedMeasurement(err error) Measurement {
+	return Measurement{DirectoryErr: err, FilesystemErr: err}
 }
 
 // Walker measures directory usage du-style under a configured host mount.
@@ -34,52 +46,65 @@ func New(timeout time.Duration, hostRoot string) *Walker {
 	return &Walker{timeout: timeout, hostRoot: hostRoot}
 }
 
-// Measure walks a directory beneath the host mount and returns its usage.
-func (w *Walker) Measure(ctx context.Context, path string) (Result, error) {
+// Measure probes the filesystem and walks a directory beneath the host mount.
+func (w *Walker) Measure(ctx context.Context, path string) Measurement {
 	ctx, cancel := context.WithTimeout(ctx, w.timeout)
 	defer cancel()
 
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return failedMeasurement(err)
 	}
 	if path == "" {
-		return Result{}, fmt.Errorf("stat root: %w", os.ErrNotExist)
+		return failedMeasurement(fmt.Errorf("stat root: %w", os.ErrNotExist))
 	}
 	path, err := hostmount.CleanAbsolute(path)
 	if err != nil {
-		return Result{}, err
+		return failedMeasurement(err)
 	}
 	relative, err := filepath.Rel(w.hostRoot, path)
 	if err != nil || !filepath.IsLocal(relative) {
-		return Result{}, fmt.Errorf("volume path %q is outside host root %q", path, w.hostRoot)
+		return failedMeasurement(fmt.Errorf("volume path %q is outside host root %q", path, w.hostRoot))
 	}
 
 	root, err := os.OpenRoot(w.hostRoot)
 	if err != nil {
-		return Result{}, fmt.Errorf("open host root %q: %w", w.hostRoot, err)
+		return failedMeasurement(fmt.Errorf("open host root %q: %w", w.hostRoot, err))
 	}
 	defer func() { _ = root.Close() }()
 
 	dir, err := hostmount.OpenDirectory(root, relative)
 	if errors.Is(err, syscall.ENOTDIR) {
-		return Result{}, fmt.Errorf("stat root %q: path is not a directory or ends in a symlink: %w", path, err)
+		return failedMeasurement(fmt.Errorf("stat root %q: path is not a directory or ends in a symlink: %w", path, err))
 	}
 	if err != nil {
-		return Result{}, fmt.Errorf("stat root %q: %w", path, err)
+		return failedMeasurement(fmt.Errorf("stat root %q: %w", path, err))
 	}
 	defer func() { _ = dir.Close() }()
 
 	info, err := dir.Stat()
 	if err != nil {
-		return Result{}, fmt.Errorf("stat root %q: %w", path, err)
+		return failedMeasurement(fmt.Errorf("stat root %q: %w", path, err))
+	}
+	if err := ctx.Err(); err != nil {
+		return failedMeasurement(err)
 	}
 	var fs syscall.Statfs_t
 	if err := syscall.Fstatfs(int(dir.Fd()), &fs); err != nil {
-		return Result{}, fmt.Errorf("statfs %q: %w", path, err)
+		return failedMeasurement(fmt.Errorf("statfs %q: %w", path, err))
 	}
+	observedAt := time.Now()
+	if err := ctx.Err(); errors.Is(err, context.Canceled) {
+		return failedMeasurement(err)
+	}
+	if deadline, ok := ctx.Deadline(); ok && !observedAt.Before(deadline) {
+		return failedMeasurement(context.DeadlineExceeded)
+	}
+	dev := deviceID(info.Sys())
+	filesystem, filesystemErr := filesystemStats(dev, fs, observedAt)
+	measurement := Measurement{Filesystem: filesystem, FilesystemErr: filesystemErr}
 
 	walk := usageWalk{
-		dev:  deviceID(info.Sys()),
+		dev:  dev,
 		seen: make(map[inodeKey]struct{}),
 		result: Result{
 			InodesTotal: int64(fs.Files),
@@ -87,9 +112,11 @@ func (w *Walker) Measure(ctx context.Context, path string) (Result, error) {
 		},
 	}
 	if err := walk.directory(ctx, dir, info); err != nil {
-		return Result{}, fmt.Errorf("walk %q: %w", path, err)
+		measurement.DirectoryErr = fmt.Errorf("walk %q: %w", path, err)
+		return measurement
 	}
-	return walk.result, nil
+	measurement.Directory = walk.result
+	return measurement
 }
 
 type usageWalk struct {
