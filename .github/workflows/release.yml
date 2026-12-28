@@ -5,65 +5,86 @@ on:
     types: [published]
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.release.tag_name }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+      - name: Install GoReleaser and Syft
+        run: |
+          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" goreleaser syft
+          echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        run: bash .github/scripts/setup-buildx.sh
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set release tag
-        run: echo "GORELEASER_CURRENT_TAG=${{ github.event.release.tag_name }}" >> "$GITHUB_ENV"
-
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v7
-        with:
-          version: latest
-          args: release --clean
+      - name: Publish GoReleaser artifacts
+        run: goreleaser release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ github.event.release.tag_name }}
 
+      - name: Generate SPDX SBOMs for published images
+        run: bash .github/scripts/image-sboms.sh release dist/image-sboms
+
+      - name: Attach image SBOMs and checksums to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload --clobber -- "$RELEASE_TAG" dist/image-sboms/*.spdx.json dist/image-sboms/image-sbom-checksums.txt
+
   chart:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
 
       - name: Install Helm
-        uses: azure/setup-helm@v5
+        run: |
+          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" helm
+          echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
 
       - name: Set chart version
-        run: echo "CHART_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
         env:
-          GITHUB_REF_NAME: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: echo "CHART_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
 
       - name: Package chart
         run: |
@@ -71,10 +92,12 @@ jobs:
             --version "$CHART_VERSION" \
             --app-version "$CHART_VERSION"
 
-      - name: Log in to GHCR
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io \
-            -u "${{ github.actor }}" --password-stdin
+      - name: Log in to GHCR for Helm
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io -u "$GHCR_USER" --password-stdin
 
       - name: Push chart
-        run: helm push local-pvc-exporter-"$CHART_VERSION".tgz oci://ghcr.io/alvarorg14/charts
+        run: helm push "local-pvc-exporter-$CHART_VERSION.tgz" oci://ghcr.io/alvarorg14/charts

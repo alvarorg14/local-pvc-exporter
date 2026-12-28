@@ -65,6 +65,29 @@ When deploying local-pvc-exporter:
 - **Distroless image**: Production images are built with GoReleaser into a distroless base with no shell or package manager.
 - **Metrics endpoint**: The `/metrics` HTTP endpoint exposes PVC usage data. Restrict access via network policies or ServiceMonitor configuration in production.
 
+## CI and release security
+
+- `govulncheck` scans Go source with the Go toolchain from `go.mod` on pull requests and pushes to `main`, every Monday at 06:00 UTC, and on demand. A reachable vulnerability or scanner error fails the job. Download the `go-vulnerability-report` artifact for the scan output.
+- Trivy scans the Linux AMD64 and ARM64 GoReleaser snapshot images, including their Debian packages and the dependencies embedded in the Go binaries. Any fixable HIGH or CRITICAL finding fails the job. A scanner error, missing image, or report missing either package type also fails the job. Download `container-vulnerability-reports` for the full JSON and the separate `-unfixed.json` reports for each platform.
+- Triaging a failed security check starts with the job log and its report. Apply the relevant Go, module, or base image update and rerun the checks. For scanner or registry errors, resolve the operational failure and rerun the job before merging.
+- For vulnerabilities without a fix, assess the impact, track remediation privately when appropriate, and watch upstream for an update. A maintainer considering an exception must document the affected artifact and platform, evidence, mitigation, owner, expiration date, and review schedule. The current workflow has no vulnerability exceptions. Review open exceptions at least monthly and retire them when a fix becomes available.
+
+Workflows declare read-only permissions by default. Pull requests run without persisted checkout credentials or publication permissions. Release Drafter can write release drafts on pushes to `main`. On manually published releases, the binary and image job can write GitHub Release assets and GHCR images, and the chart job can write GHCR packages.
+
+External Actions use verified upstream commit SHAs with version comments. Docker base images and the Dockerfile frontend use tags with immutable digests. CI tools use explicit versions and verify downloaded archives against upstream SHA-256 checksums or release asset digests. Go verifies the pinned `govulncheck` module through its checksum database.
+
+### Software bills of materials
+
+Syft generates SPDX JSON from the Linux AMD64 and ARM64 binaries and the corresponding production container images. CI publishes all four in `snapshot-sboms`. Published releases include two `*_linux_<arch>.spdx.json` binary SBOMs covered by `checksums.txt` and two `*_image_linux_<arch>.spdx.json` image SBOMs covered by `image-sbom-checksums.txt`. Image documents identify the built image by digest. Release image documents use each platform's published GHCR manifest digest.
+
+The [repository settings](CONTRIBUTING.md#required-checks-on-main) define which checks block a merge and how to roll out changes to them.
+
+### Deferred controls
+
+- **CodeQL** would add static security analysis of first-party Go code. Revisit it when maintainers can triage findings alongside the existing checks.
+- **OpenSSF Scorecard** would add periodic repository and dependency posture checks. Revisit it once the branch rules and pinned dependency updates are in regular use.
+- **Cosign signing and GitHub artifact attestations** would let consumers verify publisher identity and build provenance. Revisit both together to define the signing and verification model before adding OIDC permissions and overlapping proofs.
+
 ### Security Updates
 
 Security updates will be:

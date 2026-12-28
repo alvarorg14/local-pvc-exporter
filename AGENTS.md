@@ -118,7 +118,7 @@ make helm-lint # helm lint + helm template
 
 ### CI (`.github/workflows/ci.yml`)
 
-Triggers on push/PR to `main`:
+Runs on every pull request targeting `main` and every push to `main`.
 
 | Job | Command |
 |-----|---------|
@@ -126,34 +126,42 @@ Triggers on push/PR to `main`:
 | integration | `make test-integration` in a two-node Kind cluster |
 | lint | golangci-lint v2.16.0 |
 | helm | `helm lint`, `helm template`, `helm package` |
-| goreleaser | `goreleaser check`, `goreleaser release --snapshot --clean` |
+| goreleaser | GoReleaser check and credential-free snapshot for Linux AMD64 and ARM64, with binary and image SPDX JSON SBOMs |
+| container-scan | Trivy scans both GoReleaser image archives, uploads full and unfixed reports, and fails on fixable HIGH or CRITICAL findings or scan errors |
+| workflow-lint | actionlint for every workflow and ShellCheck for CI scripts |
 
 ### Vulnerability scanning (`.github/workflows/vuln.yml`)
 
-Runs [`govulncheck`](https://go.dev/security/vuln/) separately from CI:
+The required `govulncheck` check uses the Go version from `go.mod` and fails on reachable vulnerabilities or scan errors. It publishes the scan output as a CI artifact.
 
 | Trigger | Purpose |
 |---------|---------|
 | Weekly schedule (Mondays 06:00 UTC) | Catch new CVEs without a commit |
 | `workflow_dispatch` | Manual on-demand scan |
-| Pull request to `main` | Early visibility (non-blocking) |
+| Pull request to `main` | Block merging if the scan fails |
+| Push to `main` | Check the merged commit |
 
 ### Dependency updates (Renovate)
 
-[Renovate](https://docs.renovatebot.com/) is configured in [`renovate.json`](renovate.json) to propose updates for Go modules, Docker base images, and GitHub Actions. Pull requests are labeled `dependencies` or `ci` to satisfy the PR policy below. Install the [Renovate GitHub App](https://github.com/apps/renovate) on the repository to enable automated update PRs.
+[`renovate.json`](renovate.json) tracks Go modules, Docker image digests, pinned GitHub Action SHAs, and explicit CI tool versions. Keep the upstream version comment beside each Action SHA and the readable tag beside each Docker digest. The version pins and checksum verification for Linux AMD64 CI tools live in [`.github/scripts/install-tools.sh`](.github/scripts/install-tools.sh). Renovate PRs carry a `dependencies` or `ci` label and follow the regular review process.
 
 ### PR Policy (`.github/workflows/pr-policy.yml`)
 
-Pull requests must carry **exactly one** label:
+Pull requests must carry **exactly one** policy label.
 
 - `breaking-change`, `feature`, `enhancement`, `bug`, `dependencies`, `documentation`, `deprecations`, `ci`
 
+The active `Main branch protection` ruleset should require `Check labels`, the seven CI jobs, and `govulncheck`, with branch synchronization and existing approval safeguards enabled. See [CONTRIBUTING.md](CONTRIBUTING.md#required-checks-on-main) for the exact check contexts and repository settings.
+
 ### Release (`.github/workflows/release.yml`)
 
-On GitHub release publish:
+Publishing a GitHub Release triggers these jobs.
 
-- GoReleaser builds binaries and pushes `ghcr.io/alvarorg14/local-pvc-exporter` (amd64 + arm64)
-- Helm chart packaged and pushed to `oci://ghcr.io/alvarorg14/charts`
+- GoReleaser builds Linux AMD64 and ARM64 binaries, publishes their SBOMs and checksums, and pushes the multi-platform `ghcr.io/alvarorg14/local-pvc-exporter` image. Syft catalogs the two published platform manifests by digest and the workflow attaches the resulting SPDX files and their checksums to the GitHub Release.
+- The Helm job packages and pushes the chart to `oci://ghcr.io/alvarorg14/charts`.
+- Workflows declare read-only permissions. Release Drafter can write release drafts on `main`. Only the publishing jobs can write packages. CI checkouts disable credential persistence and PR jobs run without publishing credentials.
+
+See [SECURITY.md](SECURITY.md#ci-and-release-security) for report handling and vulnerability policy.
 
 ## Quality Assurance Requirements
 
