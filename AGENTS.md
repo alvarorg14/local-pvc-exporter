@@ -27,9 +27,9 @@ This document provides context and guidelines for AI coding assistants working o
 
 | Package | Path | Responsibility |
 |---------|------|----------------|
-| `config` | `internal/config/` | Flags/env parsing, unit conversion (`bytes`, `kib`, `mib`, `gib`) |
+| `config` | `internal/config/` | Flag and environment precedence, validation, selector compilation, and unit conversion |
 | `collector` | `internal/collector/` | Serialized scrape loop, bounded workers, independent directory and filesystem outcomes, and deduplicated immutable snapshots |
-| `discovery` | `internal/discovery/` | Verify PV/PVC bindings, evaluate Node affinity, and map volume paths |
+| `discovery` | `internal/discovery/` | Verify PV/PVC bindings, apply discovery filters, evaluate Node affinity, and map volume paths |
 | `hostmount` | `internal/hostmount/` | Validate mount paths and open directories beneath the mounted root |
 | `diskusage` | `internal/diskusage/` | Descriptor-based filesystem identity and capacity probe, then du-style walk with inode deduplication and a single-filesystem boundary |
 | `kube` | `internal/kube/` | Thin Kubernetes API client wrapper |
@@ -37,15 +37,17 @@ This document provides context and guidelines for AI coding assistants working o
 ### Helm Chart
 
 - **Location**: `charts/local-pvc-exporter/`
-- Deploys DaemonSet, Service, ServiceAccount, RBAC, optional ServiceMonitor
-- Default security: root + `CAP_DAC_READ_SEARCH`, read-only host mount, distroless image
+- Deploys DaemonSet, Service, ServiceAccount, RBAC, and optional ServiceMonitor and ingress NetworkPolicy.
+- `listenAddress` sets the numeric container port. The Service and health probes use `http-metrics`. The ServiceMonitor references the named Service port. The NetworkPolicy uses the container port.
+- Schema validates discovery lists, probe timings, and optional deployment features. The DaemonSet quotes generated filter arguments and rejects `extraArgs` overrides of manifest-coupled settings.
+- Default security uses root with `CAP_DAC_READ_SEARCH`, a read-only host mount, and a distroless image. Recursive read-only settings are opt-in. The optional ingress policy leaves egress outside its scope.
 
 ## Data Flow
 
 ```
 1. DaemonSet pod starts on node with NODE_NAME set
 2. Discoverer lists PVs/PVCs and validates their bidirectional binding and claim UID
-3. Filters directory-backed hostPath/local PVs by required affinity, looking up the current Node once per cycle as needed
+3. Applies compiled selection filters to directory-backed hostPath/local PVs before required affinity evaluation, looking up the current Node once per cycle as needed
 4. Opens each mapped volume beneath HOST_ROOT, probes with Fstatfs, and then walks relative to the open directory descriptor
 5. Collector deduplicates filesystem observations and publishes one immutable snapshot per completed cycle
 6. Prometheus checks storage and mapping freshness at request time using that snapshot
@@ -59,21 +61,32 @@ The probe timestamp precedes the directory walk and survives a walk error or tim
 
 ## Configuration
 
+Explicit CLI flags take precedence over environment variables and built-in defaults. Validate effective values during startup. Reject malformed or empty scalars except for explicitly supported empty settings such as `KUBECONFIG`. The last repeated valid flag wins. An empty list flag clears an environment list. Under Helm, chart-generated flags override matching `extraEnv`. Use the first-class values for the listen address and both mount paths.
+
 | Flag / Env | Default | Description |
 |------------|---------|-------------|
-| `--metric-prefix` / `METRIC_PREFIX` | `local_pvc` | Prefix for all metrics |
-| `--scrape-interval` / `SCRAPE_INTERVAL` | `5m` | Interval between PVC scans |
+| `--metric-prefix` / `METRIC_PREFIX` | `local_pvc` | Metric prefix matching `^[a-zA-Z_:][a-zA-Z0-9_:]*$` |
+| `--scrape-interval` / `SCRAPE_INTERVAL` | `5m` | Go duration of at least one second between PVC scans |
 | `--discovery-timeout` / `DISCOVERY_TIMEOUT` | `1m` | Positive timeout for the discovery stage |
 | `--max-stale-age` / `MAX_STALE_AGE` | `30m` | Positive maximum age of directory measurements, filesystem statistics, and mappings |
 | `--unit` / `UNIT` | `bytes` | Output unit: `bytes`, `kib`, `mib`, `gib` |
-| `--listen-address` / `LISTEN_ADDRESS` | `:8080` | HTTP listen address |
+| `--listen-address` / `LISTEN_ADDRESS` | `:8080` | TCP address with numeric port 1 through 65535 |
 | `--host-root` / `HOST_ROOT` | `/host` | Host filesystem mount inside pod |
 | `--host-root-mount-path` / `HOST_ROOT_MOUNT_PATH` | `/` | Host-side origin of the mounted subtree |
 | `--require-hostpath-node-affinity` / `REQUIRE_HOSTPATH_NODE_AFFINITY` | `false` | Require matching affinity for hostPath PVs |
 | `--node-name` / `NODE_NAME` | **required** | Node name |
-| `--du-concurrency` / `DU_CONCURRENCY` | `4` | Max concurrent du operations |
+| `--du-concurrency` / `DU_CONCURRENCY` | `4` | Positive integer for max concurrent du operations |
 | `--du-timeout` / `DU_TIMEOUT` | `10m` | Positive per-volume du timeout |
 | `--kubeconfig` / `KUBECONFIG` | *(empty)* | Kubeconfig path (in-cluster if empty) |
+| `--include-namespaces` / `INCLUDE_NAMESPACES` | *(empty list)* | Select PVC namespaces |
+| `--exclude-namespaces` / `EXCLUDE_NAMESPACES` | *(empty list)* | Omit PVC namespaces |
+| `--include-storage-classes` / `INCLUDE_STORAGE_CLASSES` | *(empty list)* | Select resolved StorageClasses. Use `@none` for classless volumes. |
+| `--exclude-storage-classes` / `EXCLUDE_STORAGE_CLASSES` | *(empty list)* | Omit resolved StorageClasses. Use `@none` for classless volumes. |
+| `--volume-types` / `VOLUME_TYPES` | *(empty list)* | Allow `hostpath`, `local`, or both |
+| `--include-paths` / `INCLUDE_PATHS` | *(empty list)* | Select absolute declared paths and their descendants |
+| `--exclude-paths` / `EXCLUDE_PATHS` | *(empty list)* | Omit absolute declared paths and their descendants |
+
+CLI and environment lists are comma-separated. Helm discovery values use YAML arrays. All categories apply together and excludes take precedence within each category. Discovery evaluates the normalized original host path by directory component. Retain the root-constrained directory checks as the filesystem access restrictions. Exclusions produce successful empty discovery when no volumes remain, and the collector removes old per-volume observations and orphaned filesystem observations after successful discovery.
 
 ## Key Files
 
@@ -83,6 +96,7 @@ The probe timestamp precedes the directory walk and survives a walk error or tim
 | `internal/collector/collector.go` | Scrape loop, bounded measurement workers, and snapshot publication
 | `internal/collector/metrics.go` | Prometheus descriptors, snapshot collection, and request-time expiration |
 | `internal/discovery/discovery.go` | PV/PVC discovery and node matching |
+| `internal/discovery/filter.go` | Compiled namespace, StorageClass, volume type, and host path selection |
 | `internal/discovery/path.go` | Path resolution under host root |
 | `internal/diskusage/diskusage.go` | Directory walk and inode measurement |
 | `internal/diskusage/filesystem.go` | Filesystem identity and overflow-checked counter conversion |
@@ -122,10 +136,11 @@ make helm-lint # helm lint + helm template
 - Table-driven tests where appropriate
 - Unit tests live beside source as `*_test.go` files. Run them with `make test` and generate a statement coverage profile with `make cover`.
 - `internal/collector` uses an isolated Prometheus registry per test and injected discovery and measurement functions. Use `ScrapeOnce` and assert on the registry, including filesystem deduplication, labels, independent health, and the error counter type. Use controlled time and explicit synchronization for expiration, concurrent gathers, and cancellation.
-- `internal/discovery` uses a Kubernetes fake clientset and temporary host paths. Include bound PV/PVC pairs with matching claim UIDs, real Node labels, and cases where two nodes have the same volume path.
+- `internal/discovery` uses a Kubernetes fake clientset and temporary host paths. Include bound PV/PVC pairs with matching claim UIDs, real Node labels, filtered volumes, and cases where two nodes have the same volume path. Assert that filtered candidates avoid Node lookups where possible.
 - `internal/diskusage` tests real filesystem operations in temporary directories. Derive expected directory usage from allocated blocks and include each distinct inode once. Use synthetic statfs counters for allocation units, reserved blocks, overflow, and optional inode accounting.
-- `internal/config` parses test arguments with an isolated flag set and controls environment variables using `t.Setenv`.
-- `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions. The suite checks node placement, shared filesystem mappings and deduplication through growth and deletion, and a distinct test-owned tmpfs on the worker. It upgrades to a restricted mount with strict hostPath discovery and renames a test-owned volume directory to verify failure, cache retention, and recovery.
+- `internal/config` parses test arguments with an isolated flag set and controls environment variables using `t.Setenv`. Distinguish unset values from explicitly empty values, and exercise flags overriding invalid environment values.
+- `tests/integration/` contains the Kind configuration, static PV/PVC and writer pod fixtures, the runner, and Go assertions behind the `integration` build tag. Use bounded polling and require a new successful scrape for lifecycle assertions. The suite checks node placement, shared filesystem deduplication, and a distinct test-owned tmpfs on the worker. It upgrades and clears discovery filters and verifies both probe endpoints, direct metrics, and Service metrics on custom container and Service ports. It upgrades to a restricted mount with strict hostPath discovery and renames a test-owned volume directory to verify failure, cache retention, and recovery.
+- The integration package also renders and checks Helm configuration. See the [standalone Helm tests and documentation workflow](CONTRIBUTING.md#testing).
 - Run `make test-integration` with Go, Bash, Docker, Kind, kubectl, and Helm. Use the CI tool pins and the image in `tests/integration/kind-config.yaml`. On failure, review the exported logs, events, and resource descriptions before rerunning. See [CONTRIBUTING.md](CONTRIBUTING.md) for diagnostic paths.
 
 ## CI & Release

@@ -36,7 +36,14 @@ func main() {
 		"version", version,
 		"node", cfg.NodeName,
 		"prefix", cfg.MetricPrefix,
-		"interval", cfg.ScrapeInterval,
+		"listen_address", cfg.ListenAddress,
+		"scrape_interval", cfg.ScrapeInterval,
+		"discovery_timeout", cfg.DiscoveryTimeout,
+		"du_concurrency", cfg.DUConcurrency,
+		"du_timeout", cfg.DUTimeout,
+		"max_stale_age", cfg.MaxStaleAge,
+		"require_hostpath_node_affinity", cfg.RequireHostPathNodeAffinity,
+		"filters", cfg.Filters,
 		"unit", cfg.Unit,
 	)
 

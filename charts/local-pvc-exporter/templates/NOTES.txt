@@ -4,11 +4,11 @@ Get the application URL by running these commands:
 
   kubectl -n {{ .Release.Namespace }} get pods -l "app.kubernetes.io/name={{ include "local-pvc-exporter.name" . }},app.kubernetes.io/instance={{ .Release.Name }}"
 
-Metrics are exposed on port {{ .Values.service.port }} at /metrics.
+Metrics are exposed at /metrics on Service port {{ .Values.service.port }} and container port {{ include "local-pvc-exporter.httpPort" . }}.
 
-To verify metrics from a pod:
+To verify metrics through the Service:
 
-  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "local-pvc-exporter.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "local-pvc-exporter.fullname" . }} {{ .Values.service.port }}:http-metrics
   curl -s localhost:{{ .Values.service.port }}/metrics | head
 
 Configuration:

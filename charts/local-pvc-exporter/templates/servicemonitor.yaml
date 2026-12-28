@@ -1,16 +1,17 @@
-{{- if .Values.serviceMonitor.enabled }}
+{{- $monitor := .Values.serviceMonitor | default dict }}
+{{- if $monitor.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: {{ include "local-pvc-exporter.fullname" . }}
-  {{- if .Values.serviceMonitor.namespace }}
-  namespace: {{ .Values.serviceMonitor.namespace }}
+  {{- if $monitor.namespace }}
+  namespace: {{ $monitor.namespace }}
   {{- else }}
   namespace: {{ .Release.Namespace }}
   {{- end }}
   labels:
     {{- include "local-pvc-exporter.labels" . | nindent 4 }}
-    {{- with .Values.serviceMonitor.labels }}
+    {{- with $monitor.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
@@ -23,6 +24,15 @@ spec:
   endpoints:
     - port: http-metrics
       path: /metrics
-      interval: {{ .Values.serviceMonitor.interval }}
-      scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
+      interval: {{ $monitor.interval }}
+      scrapeTimeout: {{ $monitor.scrapeTimeout }}
+      honorLabels: {{ dig "honorLabels" false $monitor }}
+      {{- with $monitor.relabelings }}
+      relabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $monitor.metricRelabelings }}
+      metricRelabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
 {{- end }}

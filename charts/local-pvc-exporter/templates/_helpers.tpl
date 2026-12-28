@@ -40,3 +40,28 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{- define "local-pvc-exporter.httpPort" -}}
+{{- $port := regexFind "[0-9]+$" .Values.listenAddress | atoi -}}
+{{- if or (lt $port 1) (gt $port 65535) -}}
+{{- fail "listenAddress must specify a numeric port between 1 and 65535" -}}
+{{- end -}}
+{{- $port -}}
+{{- end -}}
+
+{{- define "local-pvc-exporter.validateExtraArgs" -}}
+{{- $settings := dict "listen-address" "listenAddress" "host-root" "hostRoot" "host-root-mount-path" "hostRootMountPath" -}}
+{{- range .Values.extraArgs -}}
+  {{- $flag := regexReplaceAll "^-{1,2}" (first (splitList "=" .)) "" -}}
+  {{- if and (hasPrefix "-" .) (hasKey $settings $flag) -}}
+    {{- fail (printf "extraArgs cannot override --%s. Set %s instead." $flag (get $settings $flag)) -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Upgrades reusing old values may lack probe settings. Preserve explicit zero delays. */}}
+{{- define "local-pvc-exporter.probeTimings" -}}
+{{- range $key, $fallback := .defaults }}
+{{ $key }}: {{ if hasKey $.values $key }}{{ get $.values $key }}{{ else }}{{ $fallback }}{{ end }}
+{{- end -}}
+{{- end -}}

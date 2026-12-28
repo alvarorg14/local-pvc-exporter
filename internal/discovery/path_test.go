@@ -107,7 +107,7 @@ func TestDiscoverDirectoryPermissions(t *testing.T) {
 	localPV.Spec.Local = &corev1.LocalVolumeSource{Path: "/var/data/denied"}
 	localPV.Spec.NodeAffinity = placedPV.Spec.NodeAffinity
 	client := fake.NewSimpleClientset(node, legacyPV, legacyClaim, placedPV, placedClaim, localPV, localClaim)
-	volumes, err := New(kube.NewWithClientset(client), node.Name, rootPath, "/var/data", false).Discover(t.Context())
+	volumes, err := New(kube.NewWithClientset(client), node.Name, rootPath, "/var/data", false, Filters{}).Discover(t.Context())
 	if err != nil || len(volumes) != 2 || volumes[0].PVName == legacyPV.Name || volumes[1].PVName == legacyPV.Name {
 		t.Fatalf("Discover() = %+v, %v, want only affinity-matched volumes", volumes, err)
 	}
@@ -135,7 +135,7 @@ func TestDiscoverRejectsNonDirectoryPaths(t *testing.T) {
 			pv, claim := boundHostPath("placed", path)
 			pv.Spec.NodeAffinity = nodeAffinity(hostnameSelector(node.Name))
 			client := fake.NewSimpleClientset(node, pv, claim)
-			volumes, err := New(kube.NewWithClientset(client), node.Name, rootPath, "/var/data", false).Discover(t.Context())
+			volumes, err := New(kube.NewWithClientset(client), node.Name, rootPath, "/var/data", false, Filters{IncludePaths: Selectors{"/": {}}}).Discover(t.Context())
 			if err != nil || len(volumes) != 0 {
 				t.Fatalf("Discover() = %+v, %v, want no volumes", volumes, err)
 			}
@@ -150,7 +150,7 @@ func TestMeasurementRejectsDirectoryReplacedAfterDiscovery(t *testing.T) {
 			makeDirectory(t, filepath.Join(root, "parent/data"))
 			pv, claim := boundHostPath("legacy", "/var/data/parent/data")
 			client := fake.NewSimpleClientset(pv, claim)
-			volumes, err := New(kube.NewWithClientset(client), "worker", root, "/var/data", false).Discover(t.Context())
+			volumes, err := New(kube.NewWithClientset(client), "worker", root, "/var/data", false, Filters{}).Discover(t.Context())
 			if err != nil || len(volumes) != 1 {
 				t.Fatalf("Discover() = %+v, %v, want one volume", volumes, err)
 			}

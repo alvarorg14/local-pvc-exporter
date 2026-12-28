@@ -12,7 +12,10 @@ import (
 
 // CleanAbsolute validates and normalizes a path without hiding parent traversal.
 func CleanAbsolute(path string) (string, error) {
-	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+	if strings.ContainsRune(path, 0) {
+		return "", fmt.Errorf("NUL character in path %q", path)
+	}
+	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("expected an absolute path, got %q", path)
 	}
 	for component := range strings.SplitSeq(path, string(filepath.Separator)) {

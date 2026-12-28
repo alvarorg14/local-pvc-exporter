@@ -65,7 +65,7 @@ type Collector struct {
 
 // New creates a Collector and registers it with the provided registry.
 func New(cfg *config.Config, client *kube.Client, reg prometheus.Registerer) *Collector {
-	discoverer := discovery.New(client, cfg.NodeName, cfg.HostRoot, cfg.HostRootMountPath, cfg.RequireHostPathNodeAffinity)
+	discoverer := discovery.New(client, cfg.NodeName, cfg.HostRoot, cfg.HostRootMountPath, cfg.RequireHostPathNodeAffinity, cfg.Filters)
 	walker := diskusage.New(cfg.DUTimeout, cfg.HostRoot)
 	return newCollector(cfg, reg, discoverer.Discover, walker.Measure)
 }

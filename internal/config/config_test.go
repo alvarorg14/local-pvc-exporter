@@ -4,6 +4,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -124,9 +125,9 @@ func TestLoadConfigurationPrecedence(t *testing.T) {
 		{"command line overrides invalid duration environment", map[string]string{
 			"DISCOVERY_TIMEOUT": "", "MAX_STALE_AGE": "invalid",
 		}, flags, commandLine},
-		{"malformed environment falls back to defaults", map[string]string{
+		{"command line overrides invalid scalar environment", map[string]string{
 			"SCRAPE_INTERVAL": "invalid", "DU_CONCURRENCY": "invalid", "DU_TIMEOUT": "invalid",
-		}, []string{"--node-name=default-node"}, defaults},
+		}, flags, commandLine},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			clearConfigEnv(t)
@@ -137,7 +138,7 @@ func TestLoadConfigurationPrecedence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if *cfg != tt.want {
+			if !reflect.DeepEqual(*cfg, tt.want) {
 				t.Errorf("config = %+v, want %+v", *cfg, tt.want)
 			}
 		})
@@ -153,27 +154,27 @@ func TestLoadInvalidConfiguration(t *testing.T) {
 		want string
 	}{
 		{name: "missing node name", want: "node-name is required"},
-		{name: "empty prefix", arg: "--metric-prefix=", want: "metric-prefix cannot be empty"},
+		{name: "empty prefix", arg: "--metric-prefix=", want: "--metric-prefix: expected a metric prefix"},
 		{name: "unsupported unit", env: "UNIT", val: "tb", want: "invalid unit"},
 		{name: "invalid scrape interval syntax", arg: "--scrape-interval=soon", want: "for flag -scrape-interval:"},
-		{name: "scrape interval below minimum", arg: "--scrape-interval=999ms", want: "scrape-interval must be at least 1s"},
-		{name: "negative scrape interval", env: "SCRAPE_INTERVAL", val: "-1s", want: "scrape-interval must be at least 1s"},
+		{name: "scrape interval below minimum", arg: "--scrape-interval=999ms", want: "--scrape-interval: must be at least 1s"},
+		{name: "negative scrape interval", env: "SCRAPE_INTERVAL", val: "-1s", want: "SCRAPE_INTERVAL: must be at least 1s"},
 		{name: "invalid concurrency syntax", arg: "--du-concurrency=many", want: "for flag -du-concurrency:"},
-		{name: "zero concurrency", arg: "--du-concurrency=0", want: "du-concurrency must be at least 1"},
-		{name: "negative concurrency", env: "DU_CONCURRENCY", val: "-1", want: "du-concurrency must be at least 1"},
+		{name: "zero concurrency", arg: "--du-concurrency=0", want: "--du-concurrency: expected an integer greater than zero"},
+		{name: "negative concurrency", env: "DU_CONCURRENCY", val: "-1", want: "DU_CONCURRENCY: expected an integer greater than zero"},
 		{name: "invalid timeout syntax", arg: "--du-timeout=soon", want: "for flag -du-timeout:"},
-		{name: "zero timeout", arg: "--du-timeout=0s", want: "du-timeout must be greater than 0"},
-		{name: "negative timeout", env: "DU_TIMEOUT", val: "-1s", want: "du-timeout must be greater than 0"},
+		{name: "zero timeout", arg: "--du-timeout=0s", want: "--du-timeout: must be greater than zero"},
+		{name: "negative timeout", env: "DU_TIMEOUT", val: "-1s", want: "DU_TIMEOUT: must be greater than zero"},
 		{name: "invalid discovery timeout flag", arg: "--discovery-timeout=soon", want: "for flag -discovery-timeout:"},
 		{name: "invalid discovery timeout environment", env: "DISCOVERY_TIMEOUT", val: "soon", want: "DISCOVERY_TIMEOUT"},
 		{name: "empty discovery timeout environment", env: "DISCOVERY_TIMEOUT", want: "DISCOVERY_TIMEOUT"},
-		{name: "zero discovery timeout", env: "DISCOVERY_TIMEOUT", val: "0s", want: "discovery-timeout must be greater than 0"},
-		{name: "negative discovery timeout", arg: "--discovery-timeout=-1s", want: "discovery-timeout must be greater than 0"},
+		{name: "zero discovery timeout", env: "DISCOVERY_TIMEOUT", val: "0s", want: "DISCOVERY_TIMEOUT: must be greater than zero"},
+		{name: "negative discovery timeout", arg: "--discovery-timeout=-1s", want: "--discovery-timeout: must be greater than zero"},
 		{name: "invalid stale age flag", arg: "--max-stale-age=soon", want: "for flag -max-stale-age:"},
 		{name: "invalid stale age environment", env: "MAX_STALE_AGE", val: "soon", want: "MAX_STALE_AGE"},
 		{name: "empty stale age environment", env: "MAX_STALE_AGE", want: "MAX_STALE_AGE"},
-		{name: "zero stale age", arg: "--max-stale-age=0s", want: "max-stale-age must be greater than 0"},
-		{name: "negative stale age", env: "MAX_STALE_AGE", val: "-1s", want: "max-stale-age must be greater than 0"},
+		{name: "zero stale age", arg: "--max-stale-age=0s", want: "--max-stale-age: must be greater than zero"},
+		{name: "negative stale age", env: "MAX_STALE_AGE", val: "-1s", want: "MAX_STALE_AGE: must be greater than zero"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			clearConfigEnv(t)
@@ -200,11 +201,10 @@ func clearConfigEnv(t *testing.T) {
 	for _, key := range []string{
 		"METRIC_PREFIX", "SCRAPE_INTERVAL", "UNIT", "LISTEN_ADDRESS", "HOST_ROOT",
 		"KUBECONFIG", "NODE_NAME", "DU_CONCURRENCY", "DU_TIMEOUT",
-		"HOST_ROOT_MOUNT_PATH", "REQUIRE_HOSTPATH_NODE_AFFINITY",
+		"HOST_ROOT_MOUNT_PATH", "REQUIRE_HOSTPATH_NODE_AFFINITY", "DISCOVERY_TIMEOUT", "MAX_STALE_AGE",
+		"INCLUDE_NAMESPACES", "EXCLUDE_NAMESPACES", "INCLUDE_STORAGE_CLASSES", "EXCLUDE_STORAGE_CLASSES",
+		"VOLUME_TYPES", "INCLUDE_PATHS", "EXCLUDE_PATHS",
 	} {
-		t.Setenv(key, "")
-	}
-	for _, key := range []string{"DISCOVERY_TIMEOUT", "MAX_STALE_AGE"} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -229,14 +229,18 @@ func TestDiscoveryConfiguration(t *testing.T) {
 		{name: "strict flag enabled", args: []string{"--require-hostpath-node-affinity"}},
 		{name: "invalid root mount flag", args: []string{"--host-root-mount-path=/var/../data"}, wantError: "host-root-mount-path"},
 		{name: "relative host root", args: []string{"--host-root=relative"}, wantError: "host-root"},
-		{name: "relative mount environment", mountEnv: "relative", wantError: "host-root-mount-path"},
+		{name: "relative mount environment", mountEnv: "relative", wantError: "HOST_ROOT_MOUNT_PATH"},
 		{name: "invalid strict environment", strictEnv: "yes", wantError: "REQUIRE_HOSTPATH_NODE_AFFINITY"},
 		{name: "strict flag overrides invalid default", strictEnv: "yes", args: []string{"--require-hostpath-node-affinity"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			clearConfigEnv(t)
-			t.Setenv("HOST_ROOT_MOUNT_PATH", tt.mountEnv)
-			t.Setenv("REQUIRE_HOSTPATH_NODE_AFFINITY", tt.strictEnv)
+			if tt.mountEnv != "" {
+				t.Setenv("HOST_ROOT_MOUNT_PATH", tt.mountEnv)
+			}
+			if tt.strictEnv != "" {
+				t.Setenv("REQUIRE_HOSTPATH_NODE_AFFINITY", tt.strictEnv)
+			}
 			cfg, err := load(testFlagSet(), append([]string{"--node-name=node"}, tt.args...))
 			if tt.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantError) {

@@ -1,0 +1,25 @@
+{{- $policy := .Values.networkPolicy | default dict }}
+{{- if $policy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "local-pvc-exporter.fullname" . }}
+  labels:
+    {{- include "local-pvc-exporter.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "local-pvc-exporter.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  {{- with $policy.ingressFrom }}
+  ingress:
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: {{ include "local-pvc-exporter.httpPort" $ }}
+  {{- else }}
+  ingress: []
+  {{- end }}
+{{- end }}

@@ -43,16 +43,18 @@ type Discoverer struct {
 	hostRoot                    string
 	hostRootMountPath           string
 	requireHostPathNodeAffinity bool
+	filters                     Filters
 }
 
 // New creates a new Discoverer.
-func New(client *kube.Client, nodeName, hostRoot, hostRootMountPath string, requireHostPathNodeAffinity bool) *Discoverer {
+func New(client *kube.Client, nodeName, hostRoot, hostRootMountPath string, requireHostPathNodeAffinity bool, filters Filters) *Discoverer {
 	return &Discoverer{
 		client:                      client,
 		nodeName:                    nodeName,
 		hostRoot:                    hostRoot,
 		hostRootMountPath:           hostRootMountPath,
 		requireHostPathNodeAffinity: requireHostPathNodeAffinity,
+		filters:                     filters,
 	}
 }
 
@@ -124,9 +126,26 @@ func (d *Discoverer) Discover(ctx context.Context) ([]Volume, error) {
 			log.DebugContext(ctx, "skipping PV with unsupported volume mode", "pv_mode", pv.Spec.VolumeMode, "pvc_mode", pvc.Spec.VolumeMode)
 			continue
 		}
+		storageClass := resolveStorageClass(pv, pvc)
+		switch {
+		case !d.filters.allowsNamespace(pvc.Namespace):
+			log.DebugContext(ctx, "skipping PV due to namespace filters")
+			continue
+		case !d.filters.allowsStorageClass(storageClass):
+			log.DebugContext(ctx, "skipping PV due to StorageClass filters", "storageclass", storageClass)
+			continue
+		case !d.filters.VolumeTypes.allows(string(volumeType)):
+			log.DebugContext(ctx, "skipping PV due to volume type filter")
+			continue
+		}
 		relative, err := relativeVolumePath(d.hostRootMountPath, path)
 		if err != nil {
 			log.WarnContext(ctx, "skipping PV with invalid path", "path", path, "error", err)
+			continue
+		}
+
+		if !d.filters.allowsPath(filepath.Clean(path)) {
+			log.DebugContext(ctx, "skipping PV due to path filters", "path", path)
 			continue
 		}
 
@@ -184,7 +203,7 @@ func (d *Discoverer) Discover(ctx context.Context) ([]Volume, error) {
 			Namespace:     pvc.Namespace,
 			PVName:        pv.Name,
 			PVUID:         pv.UID,
-			StorageClass:  resolveStorageClass(pv, pvc),
+			StorageClass:  storageClass,
 			NodeName:      d.nodeName,
 			VolumeType:    volumeType,
 			HostPath:      resolved,

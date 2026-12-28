@@ -1,3 +1,6 @@
+{{- $discovery := .Values.discovery | default dict -}}
+{{- $probes := .Values.probes | default dict -}}
+{{- include "local-pvc-exporter.validateExtraArgs" . -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -34,17 +37,29 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
-            - --metric-prefix={{ .Values.metricPrefix }}
+            - {{ printf "--metric-prefix=%s" .Values.metricPrefix | quote }}
             - --scrape-interval={{ .Values.scrapeInterval }}
             - --discovery-timeout={{ if hasKey .Values "discoveryTimeout" }}{{ .Values.discoveryTimeout }}{{ else }}1m{{ end }}
             - --max-stale-age={{ if hasKey .Values "maxStaleAge" }}{{ .Values.maxStaleAge }}{{ else }}30m{{ end }}
             - --unit={{ .Values.unit }}
-            - --listen-address={{ .Values.listenAddress }}
-            - {{ printf "--host-root=%s" .Values.hostRoot | quote }}
-            - {{ printf "--host-root-mount-path=%s" .Values.hostRootMountPath | quote }}
-            - --require-hostpath-node-affinity={{ get (.Values.discovery | default dict) "requireHostPathNodeAffinity" | default false }}
+            - {{ printf "--listen-address=%s" .Values.listenAddress | quote }}
+            - {{ printf "--host-root=%s" .Values.hostRoot | replace "$" "$$" | quote }}
+            - {{ printf "--host-root-mount-path=%s" .Values.hostRootMountPath | replace "$" "$$" | quote }}
+            - --require-hostpath-node-affinity={{ dig "requireHostPathNodeAffinity" false $discovery }}
             - --du-concurrency={{ .Values.duConcurrency }}
             - --du-timeout={{ .Values.duTimeout }}
+            {{- range $setting, $flag := dict
+                "includeNamespaces" "include-namespaces"
+                "excludeNamespaces" "exclude-namespaces"
+                "includeStorageClasses" "include-storage-classes"
+                "excludeStorageClasses" "exclude-storage-classes"
+                "volumeTypes" "volume-types"
+                "includePaths" "include-paths"
+                "excludePaths" "exclude-paths" }}
+            {{- with get $discovery $setting }}
+            - {{ printf "--%s=%s" $flag (join "," .) | replace "$" "$$" | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -58,20 +73,23 @@ spec:
             {{- end }}
           ports:
             - name: http-metrics
-              containerPort: 8080
+              containerPort: {{ include "local-pvc-exporter.httpPort" . }}
               protocol: TCP
           livenessProbe:
             httpGet:
               path: /healthz
               port: http-metrics
-            initialDelaySeconds: 10
-            periodSeconds: 30
+            {{- include "local-pvc-exporter.probeTimings" (dict
+                "values" ($probes.liveness | default dict)
+                "defaults" (dict "initialDelaySeconds" 10 "periodSeconds" 30 "timeoutSeconds" 1 "failureThreshold" 3)) | nindent 12 }}
+            successThreshold: 1
           readinessProbe:
             httpGet:
               path: /readyz
               port: http-metrics
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            {{- include "local-pvc-exporter.probeTimings" (dict
+                "values" ($probes.readiness | default dict)
+                "defaults" (dict "initialDelaySeconds" 5 "periodSeconds" 10 "timeoutSeconds" 1 "failureThreshold" 3 "successThreshold" 1)) | nindent 12 }}
           {{- with .Values.securityContext }}
           securityContext:
             {{- toYaml . | nindent 12 }}
@@ -84,6 +102,9 @@ spec:
             - name: host-root
               mountPath: {{ .Values.hostRoot | quote }}
               readOnly: true
+              {{- with .Values.hostRootRecursiveReadOnly }}
+              recursiveReadOnly: {{ . | quote }}
+              {{- end }}
       volumes:
         - name: host-root
           hostPath:
