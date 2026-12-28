@@ -59,7 +59,7 @@
 
 A Prometheus exporter for **per-PVC storage metrics** on Kubernetes clusters where `kubelet_volume_stats_*` metrics are missing or inaccurate.
 
-The exporter runs as a **DaemonSet**, walks each PVC's data directory on the node (du-style), and exposes accurate capacity and usage metrics with standard Kubernetes labels.
+The exporter runs as a **DaemonSet** and reports each PVC's declared PV capacity, its measured directory usage, and capacity and inode statistics for the filesystem that backs it.
 
 ## 🤔 Why local-pvc-exporter?
 
@@ -72,6 +72,7 @@ Designed for **hostPath** and **local** PersistentVolumes — common in k3s and 
 
 - Per-PVC metrics for `hostPath` and `local` volume types
 - Du-style used capacity measurement (inode de-duplication, single-filesystem boundary)
+- Shared backing filesystem capacity, inode consumption, and PVC-to-filesystem mapping
 - Configurable metric prefix, scrape interval, and output unit
 - Prometheus-compatible `/metrics` endpoint
 - Helm chart with RBAC, DaemonSet, Service, and optional ServiceMonitor
@@ -79,7 +80,7 @@ Designed for **hostPath** and **local** PersistentVolumes — common in k3s and 
 
 ## 📊 Metrics
 
-The default metric prefix is `local_pvc`. The `capacity`, `used`, and `available` metrics use the configured unit as their suffix, for example `local_pvc_used_kib`.
+The default metric prefix is `local_pvc`. The PVC and filesystem space gauges use the configured unit as their suffix, as in `local_pvc_used_kib` and `local_pvc_filesystem_free_kib`. Ratios, inode counts, information, and health gauges have fixed suffixes.
 
 ### Storage metrics
 
@@ -93,16 +94,51 @@ The default metric prefix is `local_pvc`. The `capacity`, `used`, and `available
 | `local_pvc_inodes` | Total inodes on the backing filesystem |
 | `local_pvc_inodes_free` | Free inodes on the backing filesystem |
 
-Storage and per-volume health metrics share the labels `persistentvolumeclaim`, `namespace`, `persistentvolume`, `storageclass`, `node`, and `volume_type`. The backing filesystem inode metrics have the same scope as the corresponding kubelet totals. The exporter counts used inodes within each PVC.
+Storage and per-volume health metrics share the labels `persistentvolumeclaim`, `namespace`, `persistentvolume`, `storageclass`, `node`, and `volume_type`. The legacy `local_pvc_inodes` and `local_pvc_inodes_free` gauges repeat filesystem totals and free counts for each PVC. Use the deduplicated inode gauges below to monitor filesystem inode consumption.
+
+### Backing filesystem metrics
+
+Declared PV capacity describes the storage specified for the volume and may be unenforced. Measured PVC usage counts allocated blocks under the PVC directory. Backing filesystem statistics describe the allocation domain containing that directory, including data outside the PVCs monitored by the exporter.
+
+For example, two PVCs on a 100 GiB filesystem might each declare 50 GiB and use 30 GiB. If other data occupies another 35 GiB, the filesystem has at most 5 GiB available to applications. Both PVCs are at 60% of their declared capacity and both face the same filesystem pressure.
+
+| Gauge | Description |
+|-------|-------------|
+| `local_pvc_filesystem_capacity_bytes` | Total backing filesystem capacity |
+| `local_pvc_filesystem_used_bytes` | Allocated space, calculated as capacity minus total free space |
+| `local_pvc_filesystem_free_bytes` | All free space, including any reserved space |
+| `local_pvc_filesystem_available_bytes` | Space available to unprivileged users |
+| `local_pvc_filesystem_used_ratio` | Allocated space divided by total capacity |
+| `local_pvc_filesystem_available_ratio` | Available space divided by total capacity |
+| `local_pvc_filesystem_inodes_total` | Total filesystem inodes |
+| `local_pvc_filesystem_inodes_used` | Total filesystem inodes minus free inodes |
+| `local_pvc_filesystem_inodes_free` | Free filesystem inodes |
+| `local_pvc_filesystem_inodes_used_ratio` | Used inodes divided by total inodes |
+| `local_pvc_filesystem_scrape_success` | 1 if any associated PVC successfully observed this filesystem in the latest completed cycle with successful discovery |
+| `local_pvc_filesystem_last_success_timestamp_seconds` | Unix timestamp of the newest successful observation retained for this filesystem |
+
+These gauges use only `node` and `filesystem_id`. Each pair gets one set of metrics, using all values from the newest valid observation among the currently eligible PVCs. Equal timestamps are resolved by ordering the PVC label values. The exporter omits byte ratios when capacity is zero and filesystem inode metrics when inode accounting is unavailable or invalid.
+
+Reserved blocks and other allocation restrictions can make available space smaller than total free space. Available space is the gauge to watch for workloads running as unprivileged users. Space reported as available belongs to the filesystem and may be consumed by other PVCs or workloads.
+
+`local_pvc_volume_filesystem_info` is a gauge with value 1 that maps a PVC to its last verified backing filesystem. It carries the six PVC labels plus `filesystem_id`. Use the mapping to join PVC and filesystem metrics.
+
+#### Filesystem identity and scope
+
+The exporter obtains the device major and minor numbers, filesystem type, and filesystem ID from the open PVC directory. When the kernel leaves the filesystem ID empty, the label still includes the device and filesystem type. The label is node-local and may change after a reboot, remount, or storage reconfiguration.
+
+The exporter observes the filesystem containing each eligible PVC's root. The directory walk skips other filesystem devices, and nested mounts do not produce additional mappings. Node Exporter remains the source for general node filesystem monitoring, including mounts that have no eligible PVCs. Raw block volumes and CSI and network filesystem discovery are outside this exporter's scope.
+
+Filesystem identities reflect the kernel's accounting domains. Subvolumes, quotas, shared pools, and network filesystems can yield distinct identities for shared storage or different accounting views under a single identity. If PVCs report different capacities under the same identity in one cycle, the exporter logs one warning per affected filesystem and selects the newest observation. It reports no physical disk or storage pool inventory.
 
 ### Exporter health
 
 | Metric | Type | Description |
 |--------|------|-------------|
 | `local_pvc_discovery_success` | Gauge | 1 when discovery succeeded in the latest completed attempt |
-| `local_pvc_scrape_success` | Gauge | 1 when discovery and every eligible volume measurement succeeded. Successful empty discovery also reports 1. |
+| `local_pvc_scrape_success` | Gauge | 1 when discovery, every eligible PVC directory measurement, and every backing filesystem observation succeeded. Successful empty discovery also reports 1. |
 | `local_pvc_scrape_duration_seconds` | Gauge | Duration of the latest completed attempt, including failures |
-| `local_pvc_scrape_errors_total` | Counter | Total errors since process start. Counts one per failed discovery or failed volume measurement. |
+| `local_pvc_scrape_errors_total` | Counter | Counts failed discovery cycles and failed volume attempts since process start. A volume attempt counts once even if both the directory walk and filesystem observation fail. |
 | `local_pvc_last_scrape_timestamp_seconds` | Gauge | Unix timestamp of the latest completed cycle with successful discovery, including cycles with measurement failures |
 | `local_pvc_last_scrape_attempt_timestamp_seconds` | Gauge | Unix timestamp of the latest completed attempt, including discovery failures |
 | `local_pvc_scrape_volumes` | Gauge | Eligible volume count from the most recent cycle with successful discovery |
@@ -117,6 +153,8 @@ Global health metrics have no PVC labels. Before initialization the interval ref
 | `local_pvc_volume_scrape_success` | 1 or 0 for success or failure in the volume's last measurement attempt |
 | `local_pvc_volume_last_success_timestamp_seconds` | Unix completion timestamp of the volume's last successful measurement, or zero when there is no success for its current identity and metadata |
 | `local_pvc_volume_scrape_duration_seconds` | Duration of the last measurement attempt, including timeouts and excluding time waiting for a worker |
+| `local_pvc_volume_filesystem_scrape_success` | 1 or 0 for success or failure in the PVC's last backing filesystem observation |
+| `local_pvc_volume_filesystem_last_success_timestamp_seconds` | Unix timestamp of the PVC's last valid filesystem probe, or zero when none exists for its current identity |
 
 Discovery failures preserve the last known volume set, count, and per-volume health. After successful discovery, the new snapshot contains only currently eligible volumes.
 
@@ -154,7 +192,7 @@ Explicit flags take precedence over environment variables.
 | `--metric-prefix` / `METRIC_PREFIX` | `local_pvc` | Prefix for all metrics |
 | `--scrape-interval` / `SCRAPE_INTERVAL` | `5m` | Interval between PVC scans. Minimum `1s`. |
 | `--discovery-timeout` / `DISCOVERY_TIMEOUT` | `1m` | Maximum duration of discovery, including PV, PVC, and Node requests. Must be positive. |
-| `--max-stale-age` / `MAX_STALE_AGE` | `30m` | Storage samples expire at this age after their last successful measurement. Must be positive. |
+| `--max-stale-age` / `MAX_STALE_AGE` | `30m` | Maximum age of exposed directory measurements, backing filesystem statistics, and PVC mappings. Must be positive. |
 | `--unit` / `UNIT` | `bytes` | Output unit: `bytes`, `kib`, `mib`, `gib` |
 | `--listen-address` / `LISTEN_ADDRESS` | `:8080` | HTTP listen address |
 | `--host-root` / `HOST_ROOT` | `/host` | Host filesystem mount inside the exporter container |
@@ -191,8 +229,8 @@ serviceMonitor:
 flowchart LR
   subgraph node [Each Node]
     api[K8s API] --> disc[Discover hostPath/local PVs]
-    disc --> du[Du walk per PVC path]
-    du --> cache[Metric cache]
+    disc --> du[Filesystem probe and du walk per PVC path]
+    du --> cache[Immutable metric snapshot]
     cache --> metrics["/metrics"]
   end
   prom[Prometheus] --> metrics
@@ -200,12 +238,12 @@ flowchart LR
 
 1. Each DaemonSet pod lists PVs and PVCs. Both must be `Bound`. The PV's claim reference must match the PVC's namespace, name, and UID, and the PVC must point back to the PV. A bound PVC can be measured while its workload is stopped.
 2. The exporter checks node affinity and maps the PV's directory beneath the configured host mount.
-3. A bounded worker pool measures allocated disk blocks and inodes. The discovery deadline covers the entire discovery stage. Each measurement gets its own deadline when a worker starts it. Cancellation is cooperative and a blocking operating system filesystem call may delay it.
+3. A bounded worker pool opens each PVC directory, probes its backing filesystem, and walks the directory to measure allocated blocks and inodes. The discovery deadline covers the entire discovery stage. Each volume attempt gets its own deadline when a worker starts it. Cancellation is cooperative and a blocking operating system filesystem call may delay it.
 4. The collector publishes one immutable snapshot when a cycle completes. Each `/metrics` request reads that snapshot without waiting for discovery or measurements. Collection runs immediately at startup. When a cycle outlasts the configured interval, the next cycle can start as soon as the current one finishes, and the ticker coalesces missed intervals.
 
-A failed volume measurement can retain a recent successful sample when the PV and PVC UIDs, node, path, volume type, labels, and declared capacity still match. Discovery failures retain recent samples without measuring the last known volumes again. A volume without a valid sample exposes its health gauges alone. A successful discovery removes deleted or ineligible volumes from the next snapshot.
+A successful filesystem probe stays valid if the directory walk later fails or times out. A filesystem counter validation error can likewise leave legacy PVC metrics available. Failed attempts can retain recent samples when the PV and PVC UIDs, node, path, volume type, labels, and declared capacity still match. A known change of backing filesystem invalidates older measurements for that PVC. Discovery errors retain observations and health for the last known eligible volumes. A completed cycle with successful discovery drops mappings for deleted or ineligible volumes and removes filesystems with no associated eligible volumes.
 
-Storage metrics disappear once their measurement reaches `maxStaleAge`, including during an ongoing or stalled collection. The last success timestamp and measurement status remain available for diagnosis. Increase the age limit on deployments with long scrape intervals or large volumes that take longer to scan.
+PVC storage and filesystem statistics expire independently at `maxStaleAge`, including during an ongoing or stalled collection. A PVC's mapping expires based on that PVC's own last valid filesystem probe, even if another PVC keeps the shared filesystem statistics fresh. Health and last success timestamps remain visible for diagnosis. Increase the age limit on deployments with long scrape intervals or large volumes that take longer to scan.
 
 Directory-backed `hostPath` and `local` PVs support `Filesystem` mode, including when `volumeMode` is omitted. Raw block, CSI, and NFS volumes are excluded, along with paths that point to files, devices, or sockets. The `storageclass` label comes from the PV, the PVC, or their legacy StorageClass annotations, in that order. The StorageClass resource can be absent.
 
@@ -324,6 +362,46 @@ time() - local_pvc_last_scrape_attempt_timestamp_seconds
 ```
 
 A per-volume success timestamp of zero means the exporter has yet to obtain a successful measurement for the current volume identity and metadata. The subtraction yields time since the Unix epoch in that case. The stalled-collection query also sees a zero timestamp during initialization. Adjust its example threshold for deployments where full cycles can take longer than the configured interval.
+
+```promql
+# Allocated filesystem usage percentage
+100 * local_pvc_filesystem_used_ratio
+
+# Filesystems with less than 10% available to unprivileged workloads
+local_pvc_filesystem_available_ratio < 0.10
+
+# Filesystem inode usage percentage
+100 * local_pvc_filesystem_inodes_used_ratio
+
+# Freshly verified PVC associations per filesystem
+count by (node, filesystem_id) (local_pvc_volume_filesystem_info)
+
+# Backing filesystem usage percentage for each PVC
+100 * (
+  local_pvc_volume_filesystem_info
+  * on (node, filesystem_id) group_left
+    local_pvc_filesystem_used_ratio
+)
+
+# Measured PVC directory usage in bytes grouped by backing filesystem
+sum by (node, filesystem_id) (
+  local_pvc_used_bytes
+  * on (
+    persistentvolumeclaim, namespace, persistentvolume, storageclass, node, volume_type
+  ) group_left (filesystem_id)
+    local_pvc_volume_filesystem_info
+)
+
+# Failed per-PVC filesystem observations
+local_pvc_volume_filesystem_scrape_success == 0
+
+# Seconds since the latest retained filesystem observation
+time() - local_pvc_filesystem_last_success_timestamp_seconds
+```
+
+The grouped directory usage query sums per-PVC measurements. The sum can differ from filesystem allocated space or unique physical bytes because of files outside monitored PVCs, overlapping paths, hard links across PVCs, filesystem metadata, quotas, compression, and shared blocks.
+
+These queries assume one exporter stream per node in a single cluster. In multi-cluster monitoring or with replicated scrape targets, include the appropriate cluster and target labels in join and grouping keys or deduplicate streams before joining. The pair `(node, filesystem_id)` has meaning within a cluster.
 
 ## 🤝 Contributing
 

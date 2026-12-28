@@ -88,9 +88,12 @@ func TestMeasureUnreadableSubdirectory(t *testing.T) {
 	} else if !errors.Is(err, os.ErrPermission) {
 		t.Fatal(err)
 	}
-	got, err := New(time.Second, "/").Measure(t.Context(), root)
-	if !errors.Is(err, os.ErrPermission) || got != (Result{}) {
-		t.Errorf("Measure() = %+v, %v, want zero result and a permission error", got, err)
+	got := New(time.Second, "/").Measure(t.Context(), root)
+	if !errors.Is(got.DirectoryErr, os.ErrPermission) || got.Directory != (Result{}) {
+		t.Errorf("Measure() = %+v, want zero directory result and a permission error", got)
+	}
+	if got.FilesystemErr != nil || got.Filesystem.ID == "" || got.Filesystem.ObservedAt.IsZero() {
+		t.Errorf("Measure() = %+v, want a successful filesystem observation despite the walk error", got)
 	}
 }
 
@@ -120,11 +123,12 @@ func TestMeasureInvalidPaths(t *testing.T) {
 		{"symlink loop during path resolution", filepath.Join(loop, "child"), syscall.ELOOP, "stat root"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := New(time.Second, "/").Measure(t.Context(), tt.path)
+			result := New(time.Second, "/").Measure(t.Context(), tt.path)
+			err := result.DirectoryErr
 			if err == nil || !strings.Contains(err.Error(), tt.text) || (tt.err != nil && !errors.Is(err, tt.err)) {
 				t.Errorf("Measure(%q) error = %v, want %q (%v)", tt.path, err, tt.text, tt.err)
 			}
-			if result != (Result{}) {
+			if result.Directory != (Result{}) || result.Filesystem != (Filesystem{}) || result.FilesystemErr == nil {
 				t.Errorf("Measure(%q) returned partial metrics: %+v", tt.path, result)
 			}
 		})
@@ -136,14 +140,14 @@ func TestMeasureCancellationAndDeadline(t *testing.T) {
 	t.Run("parent cancelled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if result, err := New(time.Second, "/").Measure(ctx, root); !errors.Is(err, context.Canceled) || result != (Result{}) {
-			t.Errorf("Measure() = %+v, %v, want zero result and context.Canceled", result, err)
+		if result := New(time.Second, "/").Measure(ctx, root); !errors.Is(result.DirectoryErr, context.Canceled) || !errors.Is(result.FilesystemErr, context.Canceled) || result.Directory != (Result{}) || result.Filesystem != (Filesystem{}) {
+			t.Errorf("Measure() = %+v, want both results canceled", result)
 		}
 	})
 	t.Run("measurement deadline", func(t *testing.T) {
 		// Expire the walk's own deadline before any iteration, independent of walk speed.
-		if result, err := New(0, "/").Measure(t.Context(), root); !errors.Is(err, context.DeadlineExceeded) || result != (Result{}) {
-			t.Errorf("Measure() = %+v, %v, want zero result and context.DeadlineExceeded", result, err)
+		if result := New(0, "/").Measure(t.Context(), root); !errors.Is(result.DirectoryErr, context.DeadlineExceeded) || !errors.Is(result.FilesystemErr, context.DeadlineExceeded) || result.Directory != (Result{}) || result.Filesystem != (Filesystem{}) {
+			t.Errorf("Measure() = %+v, want both results timed out", result)
 		}
 	})
 }
@@ -158,14 +162,15 @@ func TestMeasureWithinMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	walker := New(time.Second, root)
-	result, err := walker.Measure(t.Context(), filepath.Join(root, "alias/data"))
-	if err != nil || result.InodesUsed != 1 || result.UsedBytes != allocatedBytes(t, data) {
-		t.Fatalf("Measure() = %+v, %v, want the directory reached through a confined relative link", result, err)
+	result := walker.Measure(t.Context(), filepath.Join(root, "alias/data"))
+	if result.DirectoryErr != nil || result.Directory.InodesUsed != 1 || result.Directory.UsedBytes != allocatedBytes(t, data) {
+		t.Fatalf("Measure() = %+v, want the directory reached through a confined relative link", result)
 	}
 
-	result, err = walker.Measure(t.Context(), t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), "outside host root") || result != (Result{}) {
-		t.Fatalf("Measure() = %+v, %v, want no metrics and a host-root boundary error", result, err)
+	result = walker.Measure(t.Context(), t.TempDir())
+	if result.DirectoryErr == nil || !strings.Contains(result.DirectoryErr.Error(), "outside host root") ||
+		result.Directory != (Result{}) || result.Filesystem != (Filesystem{}) || result.FilesystemErr == nil {
+		t.Fatalf("Measure() = %+v, want both results unavailable and a host-root boundary error", result)
 	}
 }
 
@@ -175,10 +180,11 @@ func assertUsage(t *testing.T, root string, entries ...string) Result {
 	for _, path := range entries {
 		wantBytes += allocatedBytes(t, path)
 	}
-	got, err := New(5*time.Second, "/").Measure(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
+	measurement := New(5*time.Second, "/").Measure(t.Context(), root)
+	if measurement.DirectoryErr != nil {
+		t.Fatal(measurement.DirectoryErr)
 	}
+	got := measurement.Directory
 	if got.UsedBytes != wantBytes || got.InodesUsed != int64(len(entries)) {
 		t.Errorf("Measure(%q) = %d bytes, %d inodes; want %d allocated bytes, %d distinct inodes",
 			root, got.UsedBytes, got.InodesUsed, wantBytes, len(entries))

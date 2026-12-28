@@ -113,9 +113,10 @@ func TestDiscoverDirectoryPermissions(t *testing.T) {
 	}
 	walker := diskusage.New(time.Second, rootPath)
 	for _, vol := range volumes {
-		got, err := walker.Measure(t.Context(), vol.HostPath)
-		if !errors.Is(err, os.ErrPermission) || pathFailureReason(err) != "permission denied" || got != (diskusage.Result{}) {
-			t.Fatalf("Measure() = %+v, %v, want no metrics and a permission error", got, err)
+		got := walker.Measure(t.Context(), vol.HostPath)
+		if !errors.Is(got.DirectoryErr, os.ErrPermission) || pathFailureReason(got.DirectoryErr) != "permission denied" ||
+			got.Directory != (diskusage.Result{}) || got.Filesystem != (diskusage.Filesystem{}) || got.FilesystemErr == nil {
+			t.Fatalf("Measure() = %+v, want no metrics and a permission error", got)
 		}
 	}
 }
@@ -162,9 +163,10 @@ func TestMeasurementRejectsDirectoryReplacedAfterDiscovery(t *testing.T) {
 			if err := os.Symlink(outside, path); err != nil {
 				t.Fatal(err)
 			}
-			result, err := diskusage.New(time.Second, root).Measure(t.Context(), volumes[0].HostPath)
-			if err == nil || result != (diskusage.Result{}) {
-				t.Fatalf("Measure() = %+v, %v, want symlink replacement rejected", result, err)
+			result := diskusage.New(time.Second, root).Measure(t.Context(), volumes[0].HostPath)
+			if result.DirectoryErr == nil || result.Directory != (diskusage.Result{}) ||
+				result.Filesystem != (diskusage.Filesystem{}) || result.FilesystemErr == nil {
+				t.Fatalf("Measure() = %+v, want symlink replacement rejected", result)
 			}
 		})
 	}
