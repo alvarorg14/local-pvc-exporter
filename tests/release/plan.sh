@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise release planning and draft updates with disposable Git and API fixtures.
+# Exercise stable and development planning with disposable Git and API fixtures.
 set -euo pipefail
 
 scripts=$(cd "$(dirname "$0")/../../.github/scripts" && pwd)
@@ -8,6 +8,9 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 export GITHUB_REPOSITORY=example/local-pvc-exporter
 export GITHUB_OUTPUT="$scratch/outputs"
+export GITHUB_STEP_SUMMARY="$scratch/summary"
+export GITHUB_REPOSITORY_ID=123
+export DEVELOPMENT_FIXTURE="$scratch/artifacts.json"
 export RELEASE_FIXTURE="$scratch/releases.json"
 export DRY_RUN=false
 export FORCE=false
@@ -20,19 +23,14 @@ case "$*" in
   "api --paginate repos/$GITHUB_REPOSITORY/releases?per_page=100")
     cat "$RELEASE_FIXTURE"
     ;;
-  "api --method POST repos/$GITHUB_REPOSITORY/releases --input - --jq .html_url"|"api --method PATCH repos/$GITHUB_REPOSITORY/releases/42 --input - --jq .html_url")
-    printf '%s\n' "$3" > "$RELEASE_FIXTURE.method"
-    cat > "$RELEASE_FIXTURE.draft"
-    printf 'https://example.test/releases/42\n'
+  "api --paginate repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100&name="*)
+    cat "$DEVELOPMENT_FIXTURE"
     ;;
-  "api --method POST repos/$GITHUB_REPOSITORY/git/tags "*)
-    printf 'tag-object\n'
+  "api repos/$GITHUB_REPOSITORY/actions/workflows/development.yml --jq .id")
+    printf '99\n'
     ;;
-  "api --method POST repos/$GITHUB_REPOSITORY/git/refs "*)
-    printf 'tag-object\n'
-    ;;
-  "api --method PATCH repos/$GITHUB_REPOSITORY/releases/42 --input -")
-    cat > "$RELEASE_FIXTURE.draft"
+  "api repos/$GITHUB_REPOSITORY/actions/runs/"*)
+    cat "$DEVELOPMENT_FIXTURE.run"
     ;;
   *)
     exit 1
@@ -61,6 +59,7 @@ reset_fixture() {
 [
   {"tag_name": "0.3.1", "draft": false, "prerelease": false},
   {"tag_name": "0.3.2-rc.0", "draft": false, "prerelease": true},
+  {"tag_name": "0.0.0-dev.g0123456789ab", "draft": false, "prerelease": false},
   {"tag_name": "1.0.0", "draft": true, "prerelease": false}
 ]
 JSON
@@ -81,6 +80,13 @@ expect_output() {
   grep -Fxq "$1" "$GITHUB_OUTPUT"
 }
 
+expect_no_bundle() {
+  if grep -q '^bundle_id=' "$GITHUB_OUTPUT"; then
+    printf 'Unexpected recovery bundle.\n' >&2
+    exit 1
+  fi
+}
+
 expect_skip() {
   [[ ! -s "$GITHUB_OUTPUT" ]]
 }
@@ -94,8 +100,6 @@ expect_failure() {
 
 plan select
 expect_skip
-DRAFT_ONLY=true plan select
-expect_skip
 mkdir -p .github/scripts
 printf 'version=v1.8.0\n' > .github/scripts/install-tools.sh
 printf 'Documentation\n' > README.md
@@ -103,43 +107,13 @@ printf 'package diskusage\n' > internal/diskusage/diskusage_test.go
 commit_changes 'Documentation, test and CI tooling changes'
 plan select
 expect_skip
-DRAFT_ONLY=true plan select
-expect_output "commit=$(git rev-parse HEAD)"
-expect_output 'base=refs/tags/0.3.1'
-
-printf 'Release Drafter notes\n' > "$scratch/notes"
-plan update-draft 0.3.2 "$scratch/notes"
-grep -Fxq POST "$RELEASE_FIXTURE.method"
-jq -e '
-  .tag_name == "0.3.2" and .target_commitish == "main" and .draft and (.prerelease | not) and
-  (.body | contains("Release Drafter notes")) and (.body | endswith("<!-- local-pvc-exporter release preview -->"))
-' "$RELEASE_FIXTURE.draft" >/dev/null
-jq --slurpfile draft "$RELEASE_FIXTURE.draft" '
-  . + [$draft[0] + {id: 42, assets: []}]
-' "$RELEASE_FIXTURE" > "$scratch/with-preview.json"
-mv "$scratch/with-preview.json" "$RELEASE_FIXTURE"
-plan update-draft 0.4.0 "$scratch/notes"
-grep -Fxq PATCH "$RELEASE_FIXTURE.method"
-jq -e '.tag_name == "0.4.0" and .draft' "$RELEASE_FIXTURE.draft" >/dev/null
-
-# An explicit stable version reuses the rolling draft and replaces its preview notes.
-mkdir "$scratch/bundle"
-cp "$scratch/notes" "$scratch/bundle/release-notes.md"
-candidate=$(git rev-parse HEAD)
-jq -n --arg commit "$candidate" '{tag: "0.3.2", commit: $commit, prerelease: false}' > "$scratch/bundle/release.json"
-: > "$GITHUB_OUTPUT"
-GITHUB_RUN_ID=12345 BUNDLE_ARTIFACT=release-bundle-1 \
-  bash "$scripts/publish-release.sh" stage 0.3.2 "$candidate" false "$scratch/bundle"
-expect_output 'id=42'
-jq -e '
-  .tag_name == "0.3.2" and .draft and
-  (.body | startswith("Release Drafter notes")) and (.body | endswith("<!-- local-pvc-exporter automated release -->"))
-' "$RELEASE_FIXTURE.draft" >/dev/null
-reset_fixture
+expect_failure check 1.0.0 "$(git rev-parse HEAD)"
 
 printf 'go 1.27.5\n' >> go.mod
 commit_changes 'Security update to the runtime toolchain'
 git tag 0.3.2-rc.0
+# A historical reservation with a prerelease suffix is outside stable planning.
+git tag -a -m $'local-pvc-exporter automated release\n\n12345/release-bundle-1' 9.0.0-rc.0
 runtime=$(git rev-parse HEAD)
 printf 'More documentation\n' >> README.md
 commit_changes 'Newer documentation'
@@ -147,13 +121,14 @@ head=$(git rev-parse HEAD)
 plan select
 expect_output "commit=$head"
 expect_output 'base=refs/tags/0.3.1'
-plan check 0.3.2 "$head"
-expect_output 'tag=0.3.2'
-expect_output 'prerelease=false'
-plan check 0.3.3-rc.0 "$head"
-expect_output 'prerelease=true'
-expect_failure check 0.3.3-rc.00 "$head"
-expect_failure check 0.3.2-rc.0 "$head"
+for tag in 0.3.2 0.4.0 2.0.0; do
+  plan check "$tag" "$head"
+  expect_output "tag=$tag"
+done
+for tag in 0.3.3-rc.0 0.0.0-dev.g0123456789ab 0.0.0 v0.3.2 0.03.2 0.3.3+build; do
+  expect_failure check "$tag" "$head"
+done
+REQUESTED_VERSION=0.0.0-dev.g0123456789ab expect_failure select
 
 # Explicitly forcing a release still uses the selected main commit.
 git restore --source="$stable" go.mod
@@ -178,8 +153,6 @@ expect_output 'override=9.0.0'
 # A retry pins both the staged SHA and the original validated bundle.
 git tag -a -m $'local-pvc-exporter automated release\n\n12345/release-bundle-1' 0.3.2 "$runtime"
 expect_failure select
-DRAFT_ONLY=true plan select
-expect_skip
 RESUME_STAGED=true plan select
 expect_output "commit=$runtime"
 expect_output 'resume_bundle=release-bundle-1'
@@ -198,3 +171,78 @@ plan check 0.3.2 "$runtime"
 expect_skip
 expect_failure check 0.3.2 "$head"
 printf 'Release planner scenarios passed.\n'
+
+develop() {
+  : > "$GITHUB_OUTPUT"
+  GITHUB_SHA=$1 bash "$scripts/development-plan.sh" select
+}
+
+version="0.0.0-dev.g${head:0:12}"
+printf '{"artifacts":[]}\n' > "$DEVELOPMENT_FIXTURE"
+git update-ref refs/remotes/origin/main HEAD
+git checkout -q --detach "$head"
+GITHUB_RUN_ID=12345 develop "$head"
+expect_output "commit=$head"
+expect_output "version=$version"
+grep -Fq "$head" "$GITHUB_STEP_SUMMARY"
+
+git tag 10.1.0 "$head"
+GITHUB_RUN_ID=54321 SOURCE_DATE_EPOCH=12345678 develop "$head"
+expect_output "version=$version"
+
+# The triggering SHA and the checked-out SHA must agree.
+if develop "$runtime"; then
+  printf 'Accepted the wrong checkout.\n' >&2
+  exit 1
+fi
+
+git update-ref refs/remotes/origin/main "$runtime"
+if develop "$head"; then
+  printf 'Accepted a commit outside main history.\n' >&2
+  exit 1
+fi
+git update-ref refs/remotes/origin/main main
+git checkout -q --detach "$runtime"
+develop "$runtime"
+expect_output "version=0.0.0-dev.g${runtime:0:12}"
+[[ "${runtime:0:12}" != "${head:0:12}" ]]
+
+# Test the trust checks with a real same-prefix collision fixture.
+git checkout -q --detach "$head"
+jq -n --arg name "development-bundle-$version" --arg commit "$head" '
+  {artifacts: [{id: 456, name: $name, expired: false,
+    workflow_run: {id: 789, repository_id: 123, head_repository_id: 123, head_sha: $commit, head_branch: "main"}}]}
+' > "$DEVELOPMENT_FIXTURE"
+jq -n --arg commit "$head" '{workflow_id: 99, head_branch: "main", head_sha: $commit, event: "push"}' > "$DEVELOPMENT_FIXTURE.run"
+develop "$head"
+expect_output 'bundle_id=456'
+expect_output 'bundle_run=789'
+DRY_RUN=true develop "$head"
+expect_no_bundle
+
+jq '.event = "pull_request"' "$DEVELOPMENT_FIXTURE.run" > "$scratch/other.json"
+mv "$scratch/other.json" "$DEVELOPMENT_FIXTURE.run"
+develop "$head"
+expect_no_bundle
+
+suffix=0000000000000000000000000000
+if [[ "$head" == "${head:0:12}$suffix" ]]; then
+  suffix=1111111111111111111111111111
+fi
+collision="${head:0:12}$suffix"
+jq --arg sha "$collision" '.artifacts[0].workflow_run.head_sha = $sha' "$DEVELOPMENT_FIXTURE" > "$scratch/other.json"
+mv "$scratch/other.json" "$DEVELOPMENT_FIXTURE"
+jq --arg sha "$collision" '.head_sha = $sha | .event = "push"' "$DEVELOPMENT_FIXTURE.run" > "$scratch/other.json"
+mv "$scratch/other.json" "$DEVELOPMENT_FIXTURE.run"
+if develop "$head"; then
+  printf 'Accepted a different full SHA with the same development version.\n' >&2
+  exit 1
+fi
+
+for sha in "${head:0:12}" "${head^^}" "${head}abc" "z${head:1}"; do
+  if bash -c 'source "$1"; development_version "$2"' _ "$scripts/release-common.sh" "$sha"; then
+    printf 'Accepted malformed SHA %s.\n' "$sha" >&2
+    exit 1
+  fi
+done
+printf 'Development planner scenarios passed.\n'

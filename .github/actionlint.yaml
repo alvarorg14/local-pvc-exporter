@@ -3,3 +3,7 @@ paths:
     # actionlint v1.7.12 predates GitHub Actions' concurrency queue option.
     ignore:
       - '^unexpected key "queue" for "concurrency" section\.'
+  .github/workflows/development.yml:
+    # actionlint v1.7.12 predates GitHub Actions' concurrency queue option.
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\.'

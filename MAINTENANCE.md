@@ -81,10 +81,11 @@ Major or otherwise out-of-policy dependency changes, ordinary contributors' PRs,
 |---|---|
 | [PR Policy](.github/workflows/pr-policy.yml) | Posts `Check labels` when exactly one policy label is present. |
 | [CI](.github/workflows/ci.yml) | Verifies modules, tests and builds Go, runs Kind PVC lifecycle tests, lints Go and Helm, makes release snapshots and SPDX SBOMs, scans images, and validates workflows and policy scripts. |
-| [Vulnerability Scan](.github/workflows/vuln.yml) | Runs `govulncheck` on PRs and pushes to `main`, Mondays at 06:00 UTC, on demand, and for release candidates. |
+| [Vulnerability Scan](.github/workflows/vuln.yml) | Runs `govulncheck` on PRs, Mondays at 06:00 UTC, on demand, and through both release workflows. |
 | [Renovate Policy](.github/workflows/renovate-policy.yml) | Uses the protected base via `pull_request_target` to validate trusted bot and repository IDs, GitHub-verified commits, and allowed changes. Reads PR content as Git data and reports `Renovate merge eligibility` on the current head SHA. |
 | [Renovate Approval](.github/workflows/renovate-approval.yml) | Rechecks dependency scope, required checks, and review state on protected `main`. A dedicated App submits exact-head approvals in live mode. |
-| [Automated Release](.github/workflows/auto-release.yml) | Refreshes the preview on pushes, selects eligible changes, and dispatches releases on Mondays or on demand. |
+| [Development Release](.github/workflows/development.yml) | Validates each triggering `main` SHA and publishes revision-specific images and charts. Supports manual dry runs and bundle recovery. |
+| [Automated Release](.github/workflows/auto-release.yml) | Selects eligible changes for a stable release on Mondays or on demand. |
 | [Draft Release Notes](.github/workflows/release-drafter.yml) | Uses Release Drafter in read-only mode to generate a version and notes for the selected SHA, then checks version availability. |
 | [Release](.github/workflows/release.yml) | Reruns CI and Go vulnerability scanning for the exact candidate, builds and validates the bundle, and publishes GitHub and GHCR artifacts in gated jobs. |
 
@@ -99,11 +100,11 @@ The default-branch ruleset requires these ten statuses from GitHub Actions:
 | `helm` | Chart lint, template, and package. |
 | `goreleaser` | Multi-platform builder and snapshot, Linux AMD64 and ARM64 archives and images, and Syft SPDX SBOMs. |
 | `container-scan` | Trivy reports for both production images, with gates for scanner errors and fixable HIGH and CRITICAL findings. |
-| `workflow-lint` | actionlint, ShellCheck, release planner fixtures, Renovate policy and approval tests, and strict Renovate config validation. |
+| `workflow-lint` | actionlint, ShellCheck, release planning and publication fixtures, Renovate policy and approval tests, and strict Renovate config validation. |
 | `govulncheck` | Reachable Go vulnerabilities and scanner errors. |
 | `Renovate merge eligibility` | Reports the [Renovate policy outcome](#renovate-policy-outcomes) on the evaluated head SHA. |
 
-The release workflow calls all seven CI jobs and `govulncheck` again for the exact release SHA. The two PR-only policies are enforced when changes merge into `main`. Bundle preparation and publication verification must also pass before finalization. On a scan failure inspect the [security reports](SECURITY.md#ci-and-release-security).
+Both release workflows call the seven CI jobs and `govulncheck` for the exact SHA when building new bundles. Development Release owns validation for pushes to `main`. The two PR-only policies are enforced when changes merge into `main`. Release publication also requires bundle and registry verification. For scan failures, inspect the published scan artifacts. [Security reports](SECURITY.md#ci-and-release-security)
 
 ### Reproduce validation locally
 
@@ -124,6 +125,7 @@ govulncheck ./...
 actionlint
 shellcheck .github/scripts/*.sh tests/release/*.sh
 bash tests/release/plan.sh
+python3 tests/release/publication.py
 python3 tests/renovate-policy.py
 python3 tests/renovate-approval.py
 npm exec --yes --package renovate@45.57.0 -- renovate-config-validator --no-global --strict renovate.json
@@ -152,33 +154,59 @@ See [integration diagnostics](CONTRIBUTING.md#testing) for failed Kind runs. The
 
 ## Release lifecycle
 
-Every push to `main` refreshes an untagged stable preview unless a release is already reserved. Every Monday at 08:15 UTC, **Automated Release** compares the selected `main` SHA with the highest published stable tag. Net changes to production Go files, Go modules, the Dockerfiles, GoReleaser config, or functional Helm chart files qualify. Documentation, tests, and CI-only changes can appear in the notes for a release with eligible changes. Changes reverted in the entire comparison range leave no net change to ship.
+Both channels build exact-version archives and images with GoReleaser in snapshot mode. Trivy and the bundle assembler download the same platform image archives by artifact ID. The assembler verifies the OCI image configs against the scanned Docker archives, creates the image index and platform SPDX SBOMs, verifies the binary checksums, and packages and renders the chart with the release version as both chart and app version. The publishers verify the versioned image index, platforms, and chart manifest and archive in GHCR.
 
-[The Release Drafter template](.github/release-drafter-template.yml) groups PR notes by policy label and resolves the largest applicable version increment. Breaking changes to shipped paths select major. Features, enhancements, and deprecations touching those paths select minor. Other eligible changes select patch, including fixes and runtime dependency patches. Keep its path predicates aligned with [the planner](.github/scripts/release-plan.sh). Prereleases are excluded from the stable baseline.
+### Development releases
 
-The reusable workflow validates the candidate on `main`, builds exact-version archives and images with GoReleaser in snapshot mode, and scans both platform images. Bundle preparation assembles an OCI index from those scanned images, creates image SBOMs keyed to platform manifest digests, verifies checksums, and packages and renders the chart with the release version as both chart and app version. A live run stages an annotated tag and GitHub draft, uploads and verifies assets, publishes and verifies exact GHCR image and chart versions, promotes stable image tags, and finalizes the GitHub release.
+Every push to protected `main` can publish a development build. The workflow retains the triggering commit when newer pushes arrive. It uses `0.0.0-dev.g<short-sha>` with the first 12 lowercase hexadecimal characters of that commit SHA. The `g` makes the short SHA a valid alphanumeric SemVer identifier. The reserved `0.0.0` namespace keeps development versions independent of stable version selection. Select these versions explicitly and use the run or commit history for publication order.
 
-Stable images use `X.Y.Z`, `X.Y`, and `latest` at `ghcr.io/alvarorg14/local-pvc-exporter`. Prereleases publish their exact suffix tag and bypass stable tag promotion. The chart is published to `oci://ghcr.io/alvarorg14/charts/local-pvc-exporter` at the corresponding version. GitHub Releases carries both Linux archives, the two binary SPDX JSON files, and the two image SPDX JSON files, with `checksums.txt` and `image-sbom-checksums.txt`.
+Development has its own concurrency group. GitHub queues up to 100 pending runs and allows in-progress runs to finish. Monitor any run canceled because the queue reached its limit and rerun it from its original run page. [GitHub Actions concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 
-### Preview, dispatch, and prereleases
+The only published references are the exact development tags at `ghcr.io/alvarorg14/local-pvc-exporter` and `oci://ghcr.io/alvarorg14/charts/local-pvc-exporter`. Development uses GHCR and Actions artifacts for distribution. For a build without publication, use **Actions → Development Release → Run workflow** on `main`. Manual runs default to dry run and store a `development-preview-*` artifact.
 
-Open the preview under **Releases** to see accumulated notes, or run **Actions → Automated Release → Run workflow** on `main`. A manual dispatch defaults to dry run. Verify the run reaches bundle preparation and inspect its exact SHA, version, notes, platform and chart checks, and `release-bundle-*` artifact. A no-change run can be successful while skipping those jobs.
+Use the successful publish job summary or the GHCR package versions to find available builds. The full commit SHA is in the image revision label and in `release.json` in the bundle. That file also records the version, release channel, image index, platform digests, chart archive digest, checksum file digests, and originating Actions run. [Development Release runs](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/development.yml) · [Image package](https://github.com/alvarorg14/local-pvc-exporter/pkgs/container/local-pvc-exporter) · [Chart package](https://github.com/alvarorg14/local-pvc-exporter/pkgs/container/charts%2Flocal-pvc-exporter)
+
+The original run retains its `development-bundle-<version>` artifact for 30 days. Sign in to GitHub with repository read access and download it from the run's **Artifacts** section, or authenticate the CLI with `gh auth login` and use the original run ID from the summary. Binaries and both kinds of SPDX SBOM are in `assets/`.
+
+```bash
+gh run download RUN_ID --repo alvarorg14/local-pvc-exporter \
+  --name "development-bundle-$version"
+(cd assets && sha256sum --check --strict checksums.txt && sha256sum --check --strict image-sbom-checksums.txt)
+```
+
+GHCR retains published versions. For manual retention review after 90 days, compare exact development tags and digests against deployment manifests, Helm release versions and values, running Pod image IDs, GitOps repositories, and test environments. Include images pinned by digest and any references used for rollback. Review image and chart packages together and delete only confirmed unused development package versions whose manifests carry no stable or other retained tags.
+
+### Recover a development publication
+
+1. Open the original run summary and check the commit, version, bundle, and failed step. For validation failure, review the CI or scanner reports. Rerun the original run or its failed jobs after correcting transient infrastructure problems.
+2. If the image or chart was already published, rerun the original run or its failed jobs. The workflow finds the retained bundle from the trusted `main` run, reuses its exact bytes, and verifies both package references. Registry lookup failures, conflicting digests, and different full SHAs stop publication.
+3. If the bundle expired, keep the existing versioned packages. To finish a partial publication, recover a saved copy of the original validated bundle and verify its run, full SHA, and checksums. A maintainer with authorized GHCR write access can run `bash .github/scripts/publish-oci.sh development "$version" "$commit" "$bundle_dir"` from trusted `main` with the pinned Helm and regctl clients. Coordinate manual recovery outside active Development Release runs.
+4. If the original bundle is unavailable or the full SHA conflicts, use a subsequent validated commit for a new development version. Record the affected version, existing digests, and originating run for investigation.
+
+### Stable releases
+
+Every Monday at 08:15 UTC, **Automated Release** compares the selected `main` SHA with the highest published stable tag. Net changes to production Go files, Go modules, the Dockerfiles, GoReleaser config, or functional Helm chart files qualify. Documentation, tests, and CI-only changes can appear in the notes for a release with eligible changes. Changes reverted across the comparison range leave no net change to ship.
+
+Release Drafter groups PR notes by policy label and resolves the largest applicable version increment. Breaking changes to shipped paths select major. Features, enhancements, and deprecations touching those paths select minor. Other eligible changes select patch, including fixes and runtime dependency patches. Historical prereleases are excluded from the stable baseline. Keep the path predicates aligned. [Release Drafter template](.github/release-drafter-template.yml) · [Release planner](.github/scripts/release-plan.sh)
+
+A live run reserves an annotated stable Git tag, stages a GitHub Release, uploads and verifies assets, publishes and verifies the exact GHCR image and chart, promotes the stable image aliases, and finalizes the GitHub Release. Stable images use `X.Y.Z`, `X.Y`, and `latest`. GitHub Releases carries both Linux archives, the two binary SPDX JSON files, and the two image SPDX JSON files, with `checksums.txt` and `image-sbom-checksums.txt`.
+
+### Preview and dispatch
+
+Use **Actions → Automated Release → Run workflow** on `main` to preview a proposed stable version and notes. Manual runs default to dry run. Verify the SHA, version, notes, platform and chart checks, and `release-bundle-*` artifact. A no-change run can be successful while skipping those jobs. Set `force=true` to preview or release a commit with no net changes to shipped files.
 
 ```bash
 gh workflow run auto-release.yml --ref main -f dry_run=true
 gh workflow run auto-release.yml --ref main -f dry_run=false
 ```
 
-Use the live command after the dry run for the same SHA and proposed version has passed. Confirm that `main` still points to the validated candidate when dispatching. After a security fix merges, use the same path to publish ahead of the weekly schedule. Leave `version` empty to use Release Drafter's result. An explicit `version` or `force=true` permits dispatch if shipped files are unchanged. Use an unprefixed version with no build metadata.
+Before dispatching a live run, confirm that `main` still points to the SHA validated in the dry run. Use the same path for an expedited security release. Leave `version` empty to use Release Drafter's result. An explicit `version` must be unprefixed stable `X.Y.Z` and permits dispatch if shipped files are unchanged.
 
-To create a prerelease, validate an explicit next prerelease version and then dispatch the same version live at the validated candidate.
+### Migrate old release drafts
 
-```bash
-gh workflow run auto-release.yml --ref main -f dry_run=true -f version=0.4.0-rc.0
-gh workflow run auto-release.yml --ref main -f dry_run=false -f version=0.4.0-rc.0
-```
+Development builds replace new release candidates and the automatic rolling stable preview. A live stable run manages its own staged draft after reserving the annotated tag.
 
-Record the digests of `latest` and any existing `X.Y` stable tag before a live prerelease and compare again after publication. For a manual finalization, dispatch with `dry_run=false` and `prepare_only=true`. Wait for the run summary to confirm the draft is ready, then publish it from **Releases**. That mode has already verified the published artifacts and promoted applicable stable tags.
+At migration review, the rolling `0.3.3` preview (release ID `501221590`) and the unpublished `0.3.2-rc.0` draft (release ID `347865096`) were both untagged and had no assets or matching OCI versions. The repository owner can remove these through **Releases → Edit draft → Delete** after rechecking these conditions. The rolling preview ends with `<!-- local-pvc-exporter release preview -->`. Remove that preview before a live stable run proposes its version. Preserve published releases, tags and packages, and any draft with an annotated reservation, the automated release staging marker, or signs of partial publication. [Repository Releases](https://github.com/alvarorg14/local-pvc-exporter/releases)
 
 ### Recover a partial release
 
@@ -212,6 +240,13 @@ helm template smoke "$downloads/local-pvc-exporter-$version.tgz" | grep -F "imag
 
 In a disposable two-node Kind cluster, use the [integration configuration](tests/integration/kind-config.yaml) and a temporary kubeconfig. Use the [integration runner](tests/integration/run.sh) as the setup reference for the fixture directories and node variables. Skip the local Docker build and image load. Install the published OCI chart in `pvc-integration` with release and fullname `pvc-exporter`, `scrapeInterval=2s`, and `duTimeout=15s`, using the chart's default image. Wait for both DaemonSet pods to be ready and run `go test -tags=integration -count=1 -timeout=10m -v ./tests/integration`. The suite checks node-specific discovery and reads `/metrics` after PVC writes and deletion. Confirm the pod image IDs point to the published image, uninstall with `helm uninstall pvc-exporter -n pvc-integration`, verify the DaemonSet and pods are removed, then delete the temporary cluster.
 
+### Verify the rollout after merging the development workflow
+
+1. Compare the first automatic Development Release run's head SHA, version, and retained bundle. The version must carry exactly the first 12 characters of that SHA. Compare the pre-merge stable image alias, exact image, and chart digests with their post-merge values.
+2. Pull the exact development image for both platforms with `docker pull --platform linux/amd64` and `docker pull --platform linux/arm64`, each followed by the versioned image reference. Compare the index and platform digests with `release.json` and the OCI chart digest with the publish job summary. Pull the exact chart with `helm pull`, compare the archive's SHA-256 with the `chart` field in `release.json`, and check the rendered image with `helm template`.
+3. Follow the Kind smoke test above with the development chart version and its default image. Confirm the DaemonSet uses the expected versioned image, both pods start, and the exporter serves metrics.
+4. Check that the development version has no Git tag or GitHub Release. Observe the next eligible Renovate PR's approval and merge. Dispatch **Automated Release** with `dry_run=true` and use `force=true` if shipped files are unchanged, then verify the proposed stable version and notes.
+
 ## Monitoring
 
 | Where to look | When to intervene |
@@ -219,6 +254,7 @@ In a disposable two-node Kind cluster, use the [integration configuration](tests
 | [GitHub Actions](https://github.com/alvarorg14/local-pvc-exporter/actions) and GitHub notifications | Open a failed workflow to find the first failed gate and download its diagnostics. Check scheduled run history if no release or scan appears. A release with an explicit no-changes message needs no action. |
 | [Dependency Dashboard](https://github.com/alvarorg14/local-pvc-exporter/issues?q=is%3Aissue+%22Dependency+Dashboard%22) and PR checks | Review pending major updates, conflicts, failed gates, and PRs waiting for approval. |
 | [Security](https://github.com/alvarorg14/local-pvc-exporter/security) and scan artifacts | Triage alerts, private advisories, and unfixed findings. Use the security policy to prioritize remediation. |
-| [Releases](https://github.com/alvarorg14/local-pvc-exporter/releases) and [Automated Release runs](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/auto-release.yml) | Resume a tagged draft or a failed publication using its run and bundle. An untagged preview is normal between releases. |
+| [Development Release runs](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/development.yml) | Retry a failed job with the original validated bundle, or investigate a version conflict. |
+| [Releases](https://github.com/alvarorg14/local-pvc-exporter/releases) and [Automated Release runs](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/auto-release.yml) | Resume a tagged stable draft using its run and bundle. |
 
 GitHub can automatically disable scheduled workflows after 60 days of inactivity in a public repo. If **Automated Release** or **Vulnerability Scan** is disabled, use **Actions → workflow name → Enable workflow** or run `gh workflow enable auto-release.yml` or `gh workflow enable vuln.yml`. Confirm a release dry run or a manual scan, as appropriate, and check the next scheduled run. [GitHub workflow enablement instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows).

@@ -104,7 +104,7 @@ The scrape metrics are per exporter instance and have no PVC labels. The `capaci
 
 > **New here?** See [QUICKSTART.md](QUICKSTART.md) for a step-by-step get-running guide.
 
-The Helm chart at `oci://ghcr.io/alvarorg14/charts/local-pvc-exporter` uses the image at `ghcr.io/alvarorg14/local-pvc-exporter` with the same exact version. Stable images have `X.Y.Z`, `X.Y`, and `latest` tags. Prerelease images use their exact tag, such as `X.Y.Z-rc.0`.
+The Helm chart at `oci://ghcr.io/alvarorg14/charts/local-pvc-exporter` uses the image at `ghcr.io/alvarorg14/local-pvc-exporter` with the same exact version. Stable images have `X.Y.Z`, `X.Y`, and `latest` tags.
 
 ```bash
 helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
@@ -238,7 +238,22 @@ Contributions are welcome! Issues and pull requests help make this project bette
 
 ## Releases
 
-Routine compatible dependency updates merge after required checks and an approving review. The approver GitHub App can supply the review for eligible Renovate PRs when automatic approval is enabled. Other PRs require human review. The Monday release workflow publishes eligible changes. Current automated releases include Linux AMD64 and ARM64 archives, SHA-256 checksums, and binary and container SPDX SBOMs, with a matching image and Helm chart on GHCR. See [GitHub Releases](https://github.com/alvarorg14/local-pvc-exporter/releases) and [the maintenance guide](MAINTENANCE.md).
+**Stable** releases are for production. The Monday workflow publishes eligible changes and maintainers can also dispatch it manually. GitHub Releases carries the Linux AMD64 and ARM64 archives, checksums, and binary and container SPDX SBOMs. GHCR carries the matching image and chart. [GitHub Releases](https://github.com/alvarorg14/local-pvc-exporter/releases) · [Stable release lifecycle](MAINTENANCE.md#stable-releases)
+
+**Development** builds are for testing a specific revision. Each successfully validated push to `main` publishes an AMD64 and ARM64 image and a matching chart. The version is `0.0.0-dev.g<short-sha>`, where `short-sha` is the first 12 lowercase hexadecimal characters of the Git commit SHA. The reserved `0.0.0` namespace keeps development versions independent of the stable release sequence. Select an exact development version explicitly. SemVer sorting does not tell you which commit was published most recently.
+
+Find published versions in GHCR and use the Development Release run summary or the image's `org.opencontainers.image.revision` label to identify the full commit. Each run links to its validated bundle, which contains binaries, SBOMs, and checksums for 30 days. Sign in to GitHub to download the Actions artifact. [Image versions](https://github.com/alvarorg14/local-pvc-exporter/pkgs/container/local-pvc-exporter) · [Development Release runs](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/development.yml)
+
+The version in these commands is illustrative. Substitute a version from a successful publication.
+
+```bash
+docker pull \
+  ghcr.io/alvarorg14/local-pvc-exporter:0.0.0-dev.g7c2d94ab81f0
+
+helm upgrade --install local-pvc-exporter \
+  oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \
+  --version 0.0.0-dev.g7c2d94ab81f0
+```
 
 ## 🔒 Security
 

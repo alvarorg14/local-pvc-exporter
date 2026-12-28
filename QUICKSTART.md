@@ -12,7 +12,7 @@ Get **local-pvc-exporter** running on your Kubernetes cluster in minutes.
 
 Container images are published to `ghcr.io/alvarorg14/local-pvc-exporter`. The Helm chart is published to `oci://ghcr.io/alvarorg14/charts/local-pvc-exporter`.
 
-Replace `X.Y.Z` with the [latest release](https://github.com/alvarorg14/local-pvc-exporter/releases) version:
+Replace `X.Y.Z` with a stable version. For revision-specific testing, see the development channel in the release guide. [Latest stable release](https://github.com/alvarorg14/local-pvc-exporter/releases/latest) · [Development builds](README.md#releases)
 
 ```bash
 helm install local-pvc-exporter oci://ghcr.io/alvarorg14/charts/local-pvc-exporter \

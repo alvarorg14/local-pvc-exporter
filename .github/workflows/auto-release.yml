@@ -1,8 +1,6 @@
 name: Automated Release
 
 on:
-  push:
-    branches: [main]
   schedule:
     - cron: "15 8 * * 1" # Mondays 08:15 UTC
   workflow_dispatch:
@@ -15,12 +13,8 @@ on:
         description: Release even if shipped files are unchanged
         type: boolean
         default: false
-      prepare_only:
-        description: Stage verified artifacts so you can publish the draft from Releases
-        type: boolean
-        default: false
       version:
-        description: Exact unprefixed version, including any prerelease suffix
+        description: Exact stable version in X.Y.Z format
         type: string
         required: false
 
@@ -45,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'push' && 'refs/heads/main' || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -56,7 +50,6 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.version }}
           FORCE: ${{ inputs.force }}
           DRY_RUN: ${{ inputs.dry_run }}
-          DRAFT_ONLY: ${{ github.event_name == 'push' }}
           RESUME_STAGED: ${{ github.event_name == 'schedule' }}
         run: bash .github/scripts/release-plan.sh select
 
@@ -72,32 +65,9 @@ jobs:
       base: ${{ needs.select.outputs.base }}
       version: ${{ needs.select.outputs.override }}
 
-  update-draft:
-    needs: draft
-    if: github.event_name == 'push' && needs.draft.outputs.tag != ''
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ needs.draft.outputs.notes_artifact }}
-          path: ${{ runner.temp }}/notes
-
-      - name: Save the next stable release draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.draft.outputs.tag }}
-        run: bash .github/scripts/release-plan.sh update-draft "$RELEASE_TAG" "$RUNNER_TEMP/notes/release-notes.md"
-
   release:
     needs: [select, draft]
-    if: github.event_name != 'push' && needs.draft.outputs.tag != ''
+    if: needs.draft.outputs.tag != ''
     uses: ./.github/workflows/release.yml
     permissions:
       actions: read
@@ -106,9 +76,7 @@ jobs:
     with:
       tag: ${{ needs.draft.outputs.tag }}
       commit: ${{ needs.select.outputs.commit }}
-      prerelease: ${{ needs.draft.outputs.prerelease == 'true' }}
       dry_run: ${{ inputs.dry_run || false }}
-      prepare_only: ${{ inputs.prepare_only || false }}
       notes_artifact: ${{ needs.draft.outputs.notes_artifact }}
       resume_run: ${{ !inputs.dry_run && needs.select.outputs.resume_run || '' }}
       resume_bundle: ${{ !inputs.dry_run && needs.select.outputs.resume_bundle || '' }}
