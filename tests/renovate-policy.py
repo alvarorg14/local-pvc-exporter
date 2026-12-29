@@ -48,11 +48,17 @@ require (
             "Dockerfile": f"FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@{DIGEST} AS builder\n"
                           "RUN go build\n" + runtime,
             "Dockerfile.goreleaser": runtime + "COPY local-pvc-exporter /\n",
-            POLICY["INSTALLER"]: """
+            POLICY["INSTALLER"]: f"""
       # renovate: datasource=github-releases depName=rhysd/actionlint
       version=v1.7.7
       # renovate: datasource=github-releases depName=helm/helm
       version=v4.1.1
+      # renovate: datasource=github-releases depName=koalaman/shellcheck
+      version=v0.12.0
+      checksum={DIGEST}
+      # renovate: datasource=github-releases depName=regclient/regclient
+      version=v0.12.1
+      checksum={DIGEST}
 """,
         }
 
@@ -129,6 +135,20 @@ require (
                          ".github/scripts/dependency-policy.py", "tests/integration/kind-config.yaml"):
             with self.subTest(filename=filename), self.assertRaisesRegex(REVIEW, "outside"):
                 self.check({filename: "changed"})
+
+    def test_tools_with_pinned_checksums_require_review(self):
+        installer = POLICY["INSTALLER"]
+        original = self.base[installer]
+        for version in ("v0.12.0", "v0.12.1"):
+            with self.subTest(version=version):
+                previous = f"version={version}\n"
+                updated = "version=v0.12.2\n"
+                with self.assertRaisesRegex(REVIEW, "Only one approved lint tool pin may change"):
+                    self.check({installer: original.replace(previous, updated)})
+                coordinated = original.replace(f"{previous}      checksum={DIGEST}",
+                                               f"{updated}      checksum={NEW_DIGEST}")
+                with self.assertRaisesRegex(REVIEW, "Unexpected CI script edits"):
+                    self.check({installer: coordinated})
 
     def test_exporter_helm_image(self):
         path = "charts/local-pvc-exporter/values.yaml"
