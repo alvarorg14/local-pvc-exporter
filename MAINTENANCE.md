@@ -8,7 +8,7 @@ Renovate proposes and queues compatible updates. GitHub waits for required check
 
 [`renovate.json`](renovate.json) manages Go modules and the Go directive, Docker image tags and digests, pinned GitHub Actions, CI and release tools, and Kind and integration fixture images. Regular branch creation is scheduled Monday through Friday from 00:00 to 06:00 UTC, with up to five ordinary branches and pull requests and two new PRs per hour. Renovate requests rebases when branches fall behind `main`.
 
-The Helm values manager skips `ghcr.io/alvarorg14/local-pvc-exporter`. Release packaging sets the chart's `appVersion` to the corresponding exporter image version, and the empty default `image.tag` lets the chart use that version. Users can still supply an explicit tag. Close the pending image pin PR without merging it once the exclusion reaches `main`. [PR #50](https://github.com/alvarorg14/local-pvc-exporter/pull/50)
+The Helm values manager skips `ghcr.io/alvarorg14/local-pvc-exporter`. Release packaging sets the chart's `appVersion` to the corresponding exporter image version, and the empty default `image.tag` lets the chart use that version. Users can still supply an explicit tag.
 
 | Updates eligible for squash auto-merge | Minimum age and scope |
 |---|---|
@@ -102,7 +102,7 @@ The default-branch ruleset requires these ten statuses from GitHub Actions:
 | `helm` | Chart lint, template, and package, plus Grafana query and rendered Prometheus rule validation using pinned promtool. |
 | `goreleaser` | Multi-platform builder and snapshot, Linux AMD64 and ARM64 archives and images, and Syft SPDX SBOMs. |
 | `container-scan` | Trivy reports for both production images, with gates for scanner errors and fixable HIGH and CRITICAL findings. |
-| `workflow-lint` | actionlint, ShellCheck, release planning and publication fixtures, Renovate policy and approval tests, and strict Renovate config validation. |
+| `workflow-lint` | actionlint, ShellCheck, release planning, publication and image scan fixtures, Renovate policy and approval tests, and strict Renovate config validation. |
 | `govulncheck` | Reachable Go vulnerabilities and scanner errors. |
 | `Renovate merge eligibility` | Reports the [Renovate policy outcome](#renovate-policy-outcomes) on the evaluated head SHA. |
 
@@ -129,6 +129,7 @@ actionlint
 shellcheck .github/scripts/*.sh tests/release/*.sh
 bash tests/release/plan.sh
 python3 tests/release/publication.py
+python3 tests/release/image-scans.py
 python3 tests/renovate-policy.py
 python3 tests/renovate-approval.py
 npm exec --yes --package renovate@45.57.0 -- renovate-config-validator --no-global --strict renovate.json
@@ -250,6 +251,19 @@ Run `bash tests/integration/run.sh --published "$version"` to install the downlo
 3. Follow the Kind smoke test above with the development chart version and its default image. Confirm the DaemonSet uses the expected versioned image, both pods start, and the exporter serves metrics.
 4. Check that the development version has no Git tag or GitHub Release. Observe the next eligible Renovate PR's approval and merge. Dispatch **Automated Release** with `dry_run=true` and use `force=true` if shipped files are unchanged, then verify the proposed stable version and notes.
 
+## Published image vulnerability scans
+
+**Published Image Vulnerability Scan** runs Mondays at 07:00 UTC. In **Actions → Published Image Vulnerability Scan → Run workflow**, select `main`. The manual run resolves the current stable release the same way as the scheduled run.
+
+```bash
+gh workflow run published-image-scan.yml --ref main
+```
+
+Open the run summary to see the stable release, image index, and both platform outcomes. Download the 30-day artifact for full and unfixed Trivy reports, exact image digests, database metadata, and the scan log. A file with an `-incomplete.json` suffix is scanner output for diagnosis. Treat an `UNKNOWN` result as incomplete. Enable **Actions** notifications for workflow runs in GitHub notification settings and select **Send notifications for failed workflows only** to receive failure notices. [Workflow runs](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/published-image-scan.yml) · [GitHub notification settings](https://github.com/settings/notifications)
+
+- For a transient API, registry, or Trivy database error, review the scan log and rerun the workflow on `main`. If an identity or coverage error persists, compare the selected release and digest metadata with the published artifacts before using the reports.
+- For a fixable HIGH or CRITICAL finding, review the package and fixed version in the summary and download both full reports. Check the Renovate Dependency Dashboard for a corresponding runtime image, Go toolchain, or Go module update. Prepare a maintainer fix when Renovate cannot address the finding. Assess unfixed findings using the security policy. Fixes go through the existing review and release gates and ship in a new stable version. Use the existing expedited stable release process when warranted. [Security policy](SECURITY.md#ci-and-release-security) · [Stable release dispatch](#preview-and-dispatch)
+
 ## Monitoring
 
 | Where to look | When to intervene |
@@ -257,7 +271,8 @@ Run `bash tests/integration/run.sh --published "$version"` to install the downlo
 | [GitHub Actions](https://github.com/alvarorg14/local-pvc-exporter/actions) and GitHub notifications | Open a failed workflow to find the first failed gate and download its diagnostics. Check scheduled run history if no release or scan appears. A release with an explicit no-changes message needs no action. |
 | [Dependency Dashboard](https://github.com/alvarorg14/local-pvc-exporter/issues?q=is%3Aissue+%22Dependency+Dashboard%22) and PR checks | Review pending major updates, conflicts, failed gates, and PRs waiting for approval. |
 | [Security](https://github.com/alvarorg14/local-pvc-exporter/security) and scan artifacts | Triage alerts, private advisories, and unfixed findings. Use the security policy to prioritize remediation. |
+| [Published Image Vulnerability Scan runs](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/published-image-scan.yml) | Review failed gates and unknown platform results, and check that the weekly scan is active. |
 | [Development Release runs](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/development.yml) | Retry a failed job with the original validated bundle, or investigate a version conflict. |
 | [Releases](https://github.com/alvarorg14/local-pvc-exporter/releases) and [Automated Release runs](https://github.com/alvarorg14/local-pvc-exporter/actions/workflows/auto-release.yml) | Resume a tagged stable draft using its run and bundle. |
 
-GitHub can automatically disable scheduled workflows after 60 days of inactivity in a public repo. If **Automated Release** or **Vulnerability Scan** is disabled, use **Actions → workflow name → Enable workflow** or run `gh workflow enable auto-release.yml` or `gh workflow enable vuln.yml`. Confirm a release dry run or a manual scan, as appropriate, and check the next scheduled run. [GitHub workflow enablement instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows).
+GitHub can automatically disable scheduled workflows after 60 days of inactivity in a public repo. If **Automated Release**, **Vulnerability Scan**, or **Published Image Vulnerability Scan** is disabled, use **Actions → workflow name → Enable workflow**. The equivalent CLI commands are `gh workflow enable auto-release.yml`, `gh workflow enable vuln.yml`, and `gh workflow enable published-image-scan.yml`. Confirm a release dry run or a manual scan, as appropriate, and check the next scheduled run. [GitHub workflow enablement instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows).

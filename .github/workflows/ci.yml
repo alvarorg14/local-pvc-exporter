@@ -304,6 +304,7 @@ jobs:
           shellcheck .github/scripts/*.sh tests/release/*.sh
           bash tests/release/plan.sh
           python3 tests/release/publication.py
+          python3 tests/release/image-scans.py
           python3 tests/renovate-policy.py
           python3 tests/renovate-approval.py
 

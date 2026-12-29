@@ -109,6 +109,17 @@ plan select
 expect_skip
 expect_failure check 1.0.0 "$(git rev-parse HEAD)"
 
+mkdir -p .github/workflows tests/release
+printf 'name: Published Image Vulnerability Scan\n' > .github/workflows/published-image-scan.yml
+printf 'python3 tests/release/image-scans.py\n' > .github/workflows/ci.yml
+printf '# Published image scanning\n' > SECURITY.md
+printf '# Scan maintenance\n' > MAINTENANCE.md
+touch .github/scripts/scan-published-images.sh .github/scripts/scan-image.sh \
+  .github/scripts/image-vulnerabilities.jq tests/release/image-scans.py
+commit_changes 'Schedule published image vulnerability scans'
+plan select
+expect_skip
+
 mkdir -p docs tests/monitoring charts/local-pvc-exporter/dashboards
 printf 'Monitoring guide\n' > docs/monitoring.md
 printf 'Monitoring fixtures\n' > tests/monitoring/README.md

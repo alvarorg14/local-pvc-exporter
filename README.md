@@ -556,7 +556,7 @@ helm upgrade --install local-pvc-exporter \
 
 If you discover a security vulnerability, please report it via a [private GitHub security advisory](https://github.com/alvarorg14/local-pvc-exporter/security/advisories/new). Do **not** open a public issue.
 
-See [SECURITY.md](SECURITY.md) for the full security policy.
+The published stable container image is rescanned weekly on Linux AMD64 and ARM64. See the [security policy and scan details](SECURITY.md#ci-and-release-security).
 
 ## 📄 License
 
