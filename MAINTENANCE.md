@@ -18,12 +18,14 @@ The Helm values manager skips `ghcr.io/alvarorg14/local-pvc-exporter`. Release p
 | Go toolchain patches | Three days. The directive in `go.mod` and pinned Alpine builder tag in `Dockerfile` move to the same version. CI and release jobs take their toolchain from `go.mod`. |
 | Alpine Go builder digest refreshes | Three days using the Docker Hub tag timestamp. The tag stays fixed. |
 | Distroless runtime digest refreshes | Both Dockerfiles move to the same digest of the pinned `nonroot` tag. The registry lacks a suitable Renovate digest timestamp for this pin. Both production images still pass the container scan. |
-| actionlint, ShellCheck, and golangci-lint patches | Three days. |
+| actionlint and golangci-lint patches | Three days. |
 | Stable actionlint and golangci-lint minor updates | Seven days. |
 
 Age-gated updates need a known release timestamp for every group member. The Dashboard can request a PR for a held update so a maintainer can verify the upstream release. Renovate runs `go mod tidy` for Go module updates and filters ordinary updates against the existing toolchain. Standalone indirect Go module updates need a Dashboard request or vulnerability alert. Lock-file maintenance is disabled.
 
 Major updates, most minor updates, pre-1.0 minor releases, standalone indirect updates, and broader transitive changes need manual review. GitHub Actions, the Dockerfile frontend, integration image updates, and tools used for publication or security validation also need manual review. Keep Kubernetes client versions and Go toolchain pins aligned on manual upgrades. Preserve the upstream version comment next to each Action SHA, the readable tag next to each Docker digest, and the Renovate annotation next to each CI tool pin. Verify multi-platform digests against upstream before changing image pins.
+
+ShellCheck and `regctl` updates require human review. In the same PR, update the version and the SHA-256 digest published by GitHub for the exact Linux AMD64 asset listed in [`install-tools.sh`](.github/scripts/install-tools.sh). `workflow-lint` downloads and verifies both assets before running the lint checks.
 
 Vulnerability alerts request the lowest patched version and can bypass ordinary scheduling and observation periods. Special alert limits are three branches and three pull requests. A Kubernetes advisory can open an individual PR promptly for a maintainer to coordinate an aligned fix. Alert PRs keep their `dependencies` or `ci` policy label and may carry `security` as a tracking label. All merge and release gates still apply. See [the security policy](SECURITY.md#ci-and-release-security).
 

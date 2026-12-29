@@ -293,9 +293,9 @@ jobs:
           ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
 
-      - name: Install actionlint and ShellCheck
+      - name: Install actionlint, ShellCheck, and regctl
         run: |
-          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" actionlint shellcheck
+          bash .github/scripts/install-tools.sh "$RUNNER_TEMP/ci-bin" actionlint shellcheck regctl
           echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
 
       - name: Validate GitHub Actions workflows and scripts

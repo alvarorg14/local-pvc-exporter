@@ -15,27 +15,22 @@ download() {
 install_release() (
   url=$1
   asset=$2
-  checksums=$3
+  checksum_source=$3
   tool=$4
   member=${5:-}
   temp=$(mktemp -d)
   trap 'rm -rf -- "$temp"' EXIT
   cd "$temp"
 
-  if [[ "$checksums" == https://api.github.com/* ]]; then
-    # Some tools publish asset digests in the GitHub release API.
-    download "$checksums" release.json
-    jq -er --arg asset "$asset" '
-      .assets[] | select(.name == $asset) | .digest |
-      select(test("^sha256:[a-f0-9]{64}$")) | sub("^sha256:"; "")
-    ' release.json > checksums.txt
+  if [[ "$checksum_source" == sha256:* ]]; then
+    printf '%s  %s\n' "${checksum_source#sha256:}" "$asset" > SHA256SUMS
   else
-    download "$url/$checksums" checksums.txt
+    download "$url/$checksum_source" checksums.txt
+    # Upstreams publish either a single bare digest or a list of named digests.
+    awk -v asset="$asset" 'NF == 1 || $2 == asset || $2 == "*" asset {print $1 "  " asset}' \
+      checksums.txt > SHA256SUMS
   fi
   download "$url/$asset" "$asset"
-  # Upstreams publish either a single bare digest or a list of named digests.
-  awk -v asset="$asset" 'NF == 1 || $2 == asset || $2 == "*" asset {print $1 "  " asset}' \
-    checksums.txt > SHA256SUMS
   sha256sum --check --strict SHA256SUMS
 
   if [[ -n "$member" ]]; then
@@ -105,15 +100,16 @@ for tool in "$@"; do
     regctl)
       # renovate: datasource=github-releases depName=regclient/regclient
       version=v0.12.1
+      checksum=sha256:8dce4cda2c628b0eda89665f7dbaf7fbbeeef0a9cd4b248a31d310ecad447fe6
       install_release "https://github.com/regclient/regclient/releases/download/$version" \
-        regctl-linux-amd64 "https://api.github.com/repos/regclient/regclient/releases/tags/$version" "$tool"
+        regctl-linux-amd64 "$checksum" "$tool"
       ;;
     shellcheck)
       # renovate: datasource=github-releases depName=koalaman/shellcheck
       version=v0.12.0
+      checksum=sha256:11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e
       install_release "https://github.com/koalaman/shellcheck/releases/download/$version" \
-        "shellcheck-$version.linux.x86_64.tar.gz" "https://api.github.com/repos/koalaman/shellcheck/releases/tags/$version" \
-        "$tool" "shellcheck-$version/shellcheck"
+        "shellcheck-$version.linux.x86_64.tar.gz" "$checksum" "$tool" "shellcheck-$version/shellcheck"
       ;;
     syft)
       # renovate: datasource=github-releases depName=anchore/syft

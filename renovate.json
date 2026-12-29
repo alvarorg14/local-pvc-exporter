@@ -186,12 +186,19 @@
       "automerge": true
     },
     {
-      "description": "Allow patches of tools used for linting only.",
+      "description": "Observe lint tool patches for three days.",
       "matchManagers": ["custom.regex"],
       "matchFileNames": [".github/scripts/install-tools.sh"],
       "matchPackageNames": ["rhysd/actionlint", "koalaman/shellcheck", "golangci/golangci-lint"],
       "matchUpdateTypes": ["patch"],
-      "minimumReleaseAge": "3 days",
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Allow actionlint and golangci-lint patches to auto-merge.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": [".github/scripts/install-tools.sh"],
+      "matchPackageNames": ["rhysd/actionlint", "golangci/golangci-lint"],
+      "matchUpdateTypes": ["patch"],
       "automerge": true
     },
     {
@@ -203,6 +210,14 @@
       "matchUpdateTypes": ["minor"],
       "minimumReleaseAge": "7 days",
       "automerge": true
+    },
+    {
+      "description": "Require review for tools with a pinned release asset digest.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": [".github/scripts/install-tools.sh"],
+      "matchPackageNames": ["koalaman/shellcheck", "regclient/regclient"],
+      "automerge": false,
+      "prBodyNotes": ["Update the Linux AMD64 release asset SHA-256 digest in `.github/scripts/install-tools.sh` alongside the version before merging."]
     },
     {
       "description": "A dashboard request can open a held update for review but cannot queue it.",

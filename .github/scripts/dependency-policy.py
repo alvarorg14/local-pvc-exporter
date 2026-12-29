@@ -11,7 +11,7 @@ import sys
 
 KUBERNETES = {"k8s.io/api", "k8s.io/apimachinery", "k8s.io/client-go"}
 PROMETHEUS = "github.com/prometheus/client_golang"
-LINT_TOOLS = {"rhysd/actionlint", "koalaman/shellcheck", "golangci/golangci-lint"}
+LINT_TOOLS = {"rhysd/actionlint", "golangci/golangci-lint"}
 INSTALLER = ".github/scripts/install-tools.sh"
 DOCKERFILES = {"Dockerfile", "Dockerfile.goreleaser"}
 ALLOWED_FILES = DOCKERFILES | {"go.mod", "go.sum", INSTALLER}
@@ -237,7 +237,7 @@ def check_lint_update(before, after):
     require(len(changes) == 1 and changes <= LINT_TOOLS, "Only one approved lint tool pin may change.")
     name = changes.pop()
     require(
-        version_change(old_pins[name], new_pins[name], allow_minor=name != "koalaman/shellcheck"),
+        version_change(old_pins[name], new_pins[name], allow_minor=True),
         "Lint tool version change requires review.",
     )
 
