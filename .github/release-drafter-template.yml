@@ -70,7 +70,7 @@ categories:
     when:
       labels: [feature, enhancement, deprecations]
       paths: *release-paths
-change-template: '- $TITLE (#$NUMBER)'
+change-template: '- $CHANGE_TITLE ($CHANGE_REFERENCE)'
 change-title-escapes: '\<*_&'
 template: |
   $CHANGES
