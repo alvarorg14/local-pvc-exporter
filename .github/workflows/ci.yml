@@ -317,4 +317,4 @@ jobs:
       - name: Validate Renovate configuration
         run: |
           # renovate: datasource=npm depName=renovate
-          npm exec --yes --package renovate@45.57.0 -- renovate-config-validator --no-global --strict renovate.json
+          npm exec --yes --package renovate@45.60.0 -- renovate-config-validator --no-global --strict renovate.json

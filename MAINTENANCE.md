@@ -132,7 +132,7 @@ python3 tests/release/publication.py
 python3 tests/release/image-scans.py
 python3 tests/renovate-policy.py
 python3 tests/renovate-approval.py
-npm exec --yes --package renovate@45.57.0 -- renovate-config-validator --no-global --strict renovate.json
+npm exec --yes --package renovate@45.60.0 -- renovate-config-validator --no-global --strict renovate.json
 ```
 
 With a builder that supports both target architectures, reproduce the snapshot and image gates. GoReleaser writes the snapshot to `dist/`.
