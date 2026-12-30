@@ -25,6 +25,8 @@ Age-gated updates need a known release timestamp for every group member. The Das
 
 Major updates, most minor updates, pre-1.0 minor releases, standalone indirect updates, and broader transitive changes need manual review. GitHub Actions, the Dockerfile frontend, integration image updates, and tools used for publication or security validation also need manual review. Keep Kubernetes client versions and Go toolchain pins aligned on manual upgrades. Preserve the upstream version comment next to each Action SHA, the readable tag next to each Docker digest, and the Renovate annotation next to each CI tool pin. Verify multi-platform digests against upstream before changing image pins.
 
+When updating the Kind node image or the CI `kubectl` pin, keep `kubectl` within one minor version of the integration cluster's Kubernetes version. [Kubernetes version skew policy](https://kubernetes.io/releases/version-skew-policy/#kubectl)
+
 ShellCheck and `regctl` updates require human review. In the same PR, update the version and the SHA-256 digest published by GitHub for the exact Linux AMD64 asset listed in [`install-tools.sh`](.github/scripts/install-tools.sh). `workflow-lint` downloads and verifies both assets before running the lint checks.
 
 Vulnerability alerts request the lowest patched version and can bypass ordinary scheduling and observation periods. Special alert limits are three branches and three pull requests. A Kubernetes advisory can open an individual PR promptly for a maintainer to coordinate an aligned fix. Alert PRs keep their `dependencies` or `ci` policy label and may carry `security` as a tracking label. All merge and release gates still apply. See [the security policy](SECURITY.md#ci-and-release-security).
