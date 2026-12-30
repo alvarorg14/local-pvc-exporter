@@ -87,7 +87,7 @@ for tool in "$@"; do
       ;;
     kubectl)
       # renovate: datasource=github-releases depName=kubernetes/kubernetes
-      version=v1.37.0
+      version=v1.38.0
       install_release "https://dl.k8s.io/release/$version/bin/linux/amd64" kubectl kubectl.sha256 "$tool"
       ;;
     promtool)
